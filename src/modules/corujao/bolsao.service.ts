@@ -147,9 +147,7 @@ export class BolsaoService {
         origem: l.origem || "",
         campanha: l.campanha || "",
         desde: l.bolsaoEm,
-        // Nome do corretor que deixou o lead parar: todos veem (Rodrigo 28/11). Nome/telefone do cliente só o Diretor.
-        responsavel: l.responsavel?.name || "—",
-        ...(ehDiretor ? { name: l.name, phone: l.phone || l.whatsapp || "" } : {}),
+        ...(ehDiretor ? { name: l.name, phone: l.phone || l.whatsapp || "", responsavel: l.responsavel?.name || "—" } : {}),
       })),
     };
   }
