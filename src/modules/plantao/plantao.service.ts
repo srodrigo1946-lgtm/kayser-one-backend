@@ -924,19 +924,25 @@ export class PlantaoService implements OnModuleInit {
         `Você está a ${km} do stand mais perto (${r?.stand.nome ?? "—"}). Chegue no stand (até ${r?.stand.raio || RAIO_CHECKIN} m) pra fazer o check-in.`
       );
     }
-    await this.checkins.save(
-      this.checkins.create({
-        userId: user.id,
-        turnoId: turno.id,
-        data,
-        propertyId: r.stand.propertyId,
-        standNome: r.stand.nome,
-        lat,
-        lng,
-        distancia: r.distancia,
-        precisao: isFinite(Number(precisao)) ? Math.round(Number(precisao)) : null,
-      })
-    );
+    try {
+      await this.checkins.save(
+        this.checkins.create({
+          userId: user.id,
+          turnoId: turno.id,
+          data,
+          propertyId: r.stand.propertyId,
+          standNome: r.stand.nome,
+          lat,
+          lng,
+          distancia: r.distancia,
+          precisao: isFinite(Number(precisao)) ? Math.round(Number(precisao)) : null,
+        })
+      );
+    } catch (err: any) {
+      // Dois check-ins juntos (automático + botão): o 2º bate no índice único — já está feito, não é erro.
+      if (err?.code !== "23505") throw err;
+      return { ok: true, jaFeito: true, stand: r.stand.nome, distancia: r.distancia };
+    }
     this.logger.log(`Check-in: ${user.name} no stand ${r.stand.nome} (${r.distancia} m).`);
     return { ok: true, stand: r.stand.nome, distancia: r.distancia };
   }

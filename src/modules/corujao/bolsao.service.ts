@@ -108,7 +108,7 @@ export class BolsaoService {
     const rowsNormal: { id: string }[] = await this.leadsRepo.query(
       `UPDATE leads l SET bolsao = true, "bolsaoEm" = now()
          FROM (SELECT x.id, (SELECT MAX(a."assignedAt") FROM lead_queue_assignments a
-                              WHERE a."leadId" = x.id AND a.swat = false AND a."assignedAt" >= $2) AS chegou
+                              WHERE a."leadId" = x.id::text AND a.swat = false AND a."assignedAt" >= $2) AS chegou
                  FROM leads x
                 WHERE x.swat = false AND x.bolsao = false AND x.status::text = ANY($1)) c
         WHERE l.id = c.id

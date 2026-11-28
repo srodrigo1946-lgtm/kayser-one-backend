@@ -168,6 +168,21 @@ describe("Check-in do plantão (geolocalização)", () => {
     expect(salvos[0]).toEqual(expect.objectContaining({ lat: -22.95, lng: -43.3597, propertyId: "P" }));
   });
 
+  it("dois check-ins juntos: o 2º (índice único) responde 'já feito', não erro", async () => {
+    const s = new PlantaoService(
+      { findOne: async () => null, create: (x: any) => x, save: async () => Promise.reject(Object.assign(new Error("dup"), { code: "23505" })) } as any,
+      { find: async () => [{ id: "P", name: "Villa Santé", standAddress: "Rua X", standLat: -22.9269, standLng: -43.3597, active: true }] } as any,
+      {} as any,
+      { find: async () => [] } as any,
+      { create: (x: any) => x, save: async (x: any) => x } as any,
+      { turnosDoDia: async () => ({ hhmm: "08:30", turnos: [{ id: "T", horaInicio: "09:00", horaFim: "12:00", atendenteIds: ["U"] }] }) } as any,
+      { get: async () => ({ checkinObrigatorio: true }) } as any,
+      {} as any
+    );
+    const r = await s.checkin({ id: "U", name: "Ana", role: "corretor" } as any, -22.9269, -43.3597, 10);
+    expect(r).toEqual(expect.objectContaining({ ok: true, jaFeito: true, stand: "Villa Santé" }));
+  });
+
   it("centro do stand pelos check-ins: mediana, 1 ponto por pessoa, ignora quem estava longe", () => {
     const { centroDosCheckins } = require("./plantao.service");
     const c = centroDosCheckins([
