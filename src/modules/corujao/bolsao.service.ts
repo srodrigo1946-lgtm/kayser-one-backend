@@ -12,6 +12,8 @@ import { SettingsService } from "../settings/settings.service";
 
 /** Prazo da 1ª etapa (mostrado na tela); as outras etapas estão em PRAZO_BOLSAO_HORAS. */
 export const BOLSAO_HORAS = PRAZO_BOLSAO_HORAS.primeiro_contato;
+/** Máximo de leads do Bolsão que cada corretor pega por dia (Rodrigo 28/11). */
+export const BOLSAO_LIMITE_DIA = 20;
 
 /** Só CORRETOR da casa pega (empresa parceira e inativo não) — Rodrigo 20/11. */
 export const podePegarBolsao = (u: User) => !!u && u.role === UserRole.CORRETOR && u.active !== false && !u.empresaId;
@@ -141,6 +143,9 @@ export class BolsaoService {
     return {
       podePegar: await this.podePegar(user),
       horas: BOLSAO_HORAS,
+      limiteDia: BOLSAO_LIMITE_DIA,
+      // Diretor: quem pegou do Bolsão hoje e quantos (limite 20/dia).
+      ...(ehDiretor ? { pegaramHoje: await this.pegaramHoje() } : {}),
       leads: leads.map((l) => ({
         id: l.id,
         empreendimento: l.empreendimento || "",
@@ -152,11 +157,45 @@ export class BolsaoService {
     };
   }
 
+  /** Quantos leads do Bolsão o corretor pegou hoje (Brasília), pelo histórico. */
+  private async pegosHojePor(userId: string): Promise<number> {
+    const r: any[] = await this.leadsRepo
+      .query(
+        `SELECT COUNT(*)::int AS n FROM lead_history h
+          WHERE h.description LIKE 'Bolsão: pego por%'
+            AND h."userId"::text = $1
+            AND (h."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date
+                = (now() AT TIME ZONE 'America/Sao_Paulo')::date`,
+        [userId]
+      )
+      .catch(() => [{ n: 0 }]);
+    return Number(r?.[0]?.n) || 0;
+  }
+
+  /** Quem pegou lead do Bolsão hoje (Brasília), do que mais pegou pro que menos. */
+  private async pegaramHoje(): Promise<{ nome: string; total: number }[]> {
+    const r: any[] = await this.leadsRepo
+      .query(
+        `SELECT COALESCE(u.name, '—') AS nome, COUNT(*)::int AS total FROM lead_history h
+           LEFT JOIN users u ON u.id::text = h."userId"::text
+          WHERE h.description LIKE 'Bolsão: pego por%'
+            AND (h."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date
+                = (now() AT TIME ZONE 'America/Sao_Paulo')::date
+          GROUP BY 1 ORDER BY 2 DESC, 1`
+      )
+      .catch(() => []);
+    return (r || []).map((x) => ({ nome: x.nome, total: Number(x.total) || 0 }));
+  }
+
   /** Pega o lead: vira de quem clicou primeiro e entra em Primeiro contato. */
   async pegar(leadId: string, user: User) {
     if (!(await this.podePegar(user))) throw new ForbiddenException("Você não pode pegar leads do Bolsão (fale com o Diretor).");
     const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
     if (!lead) throw new NotFoundException("Lead não encontrado.");
+    // Limite diário: no máximo 20 leads do Bolsão por corretor por dia (Rodrigo 28/11).
+    if ((await this.pegosHojePor(user.id)) >= BOLSAO_LIMITE_DIA) {
+      throw new ForbiddenException(`Você já pegou ${BOLSAO_LIMITE_DIA} leads do Bolsão hoje — é o limite diário. Amanhã tem mais!`);
+    }
     const r = await this.leadsRepo
       .createQueryBuilder()
       .update(Lead)

@@ -34,19 +34,37 @@ describe("Bolsão", () => {
   });
 
   it("corretor não vê nome/telefone antes de pegar; Diretor vê", async () => {
-    const leads = { find: async () => [{ id: "1", name: "Ana", phone: "21999", empreendimento: "Stillo", bolsaoEm: new Date() }] } as any;
+    const leads = {
+      find: async () => [{ id: "1", name: "Ana", phone: "21999", empreendimento: "Stillo", bolsaoEm: new Date(), responsavel: { name: "Carla" } }],
+      query: async () => [{ nome: "Bia", total: 3 }],
+    } as any;
     const s = new BolsaoService(leads, {} as any, hist);
     const c = await s.lista({ role: "corretor", active: true } as any);
     expect(c.leads[0]).not.toHaveProperty("name");
+    expect(c.leads[0]).not.toHaveProperty("responsavel"); // nome do corretor: só Diretor
+    expect(c).not.toHaveProperty("pegaramHoje");
     const d = await s.lista({ role: "diretor", active: true } as any);
     expect(d.leads[0]).toHaveProperty("name", "Ana");
+    expect(d.leads[0]).toHaveProperty("responsavel", "Carla");
+    expect(d).toHaveProperty("pegaramHoje", [{ nome: "Bia", total: 3 }]);
   });
 
   it("2º a clicar não leva o lead", async () => {
     const qb: any = { update: () => qb, set: () => qb, where: () => qb, andWhere: () => qb, execute: async () => ({ affected: 0 }) };
-    const leads = { findOne: async () => ({ id: "1", status: "novo_lead" }), createQueryBuilder: () => qb } as any;
+    const leads = { findOne: async () => ({ id: "1", status: "novo_lead" }), createQueryBuilder: () => qb, query: async () => [{ n: 0 }] } as any;
     const s = new BolsaoService(leads, { update: async () => null } as any, hist);
     await expect(s.pegar("1", { name: "Bia", role: "corretor", active: true } as any)).rejects.toThrow("já foi pego");
+  });
+
+  it("limite de 20 por dia: o 21º é barrado", async () => {
+    const execute = jest.fn(async () => ({ affected: 1 }));
+    const qb: any = { update: () => qb, set: () => qb, where: () => qb, andWhere: () => qb, execute };
+    const leads = { findOne: async () => ({ id: "1", status: "novo_lead" }), createQueryBuilder: () => qb, query: async () => [{ n: 20 }] } as any;
+    const s = new BolsaoService(leads, { update: async () => null } as any, hist);
+    await expect(s.pegar("1", { id: "c1", name: "Bia", role: "corretor", active: true } as any)).rejects.toThrow(/limite diário/);
+    expect(execute).not.toHaveBeenCalled();
+    leads.query = async () => [{ n: 19 }];
+    await expect(s.pegar("1", { id: "c1", name: "Bia", role: "corretor", active: true } as any)).resolves.toEqual({ ok: true, leadId: "1" });
   });
 
   it("move os SWAT parados e tira da fila", async () => {
