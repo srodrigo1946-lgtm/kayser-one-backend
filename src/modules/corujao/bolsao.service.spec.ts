@@ -48,7 +48,8 @@ describe("Bolsão", () => {
     expect(d.leads[0]).toHaveProperty("name", "Ana");
     expect(d.leads[0]).toHaveProperty("responsavel", "Carla");
     expect(d).toHaveProperty("pegaramHoje", [{ nome: "Bia", total: 3 }]);
-    expect(c).toHaveProperty("total", 693); // total real, não o limite de 300 da lista
+    expect(d).toHaveProperty("total", 693); // total real, não o limite de 300 da lista
+    expect(c).not.toHaveProperty("total"); // quantidade só pro Diretor
   });
 
   it("2º a clicar não leva o lead", async () => {
