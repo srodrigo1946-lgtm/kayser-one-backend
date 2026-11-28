@@ -93,14 +93,15 @@ export function montarPlanilha(d: DadosRelatorio): Buffer {
   aba(
     "Sem interesse",
     (P.semInteresse ?? []).map((s: any) => ({
-      Data: s.em ? new Date(s.em).toLocaleDateString("pt-BR") : "",
+      Recebeu: s.recebidoEm ? new Date(s.recebidoEm).toLocaleDateString("pt-BR") : "",
+      "Sem interesse": s.em ? new Date(s.em).toLocaleDateString("pt-BR") : "",
       Lead: s.nome,
       Canal: canal(s.canal),
       Corretor: s.corretor ?? "",
       "Marcado por": s.marcadoPor ?? "",
       Motivo: s.motivo ?? "sem justificativa (antes da regra)",
     })),
-    [11, 30, 12, 28, 26, 70]
+    [11, 13, 30, 12, 28, 26, 70]
   );
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }

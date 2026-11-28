@@ -649,7 +649,13 @@ ${lidos.length ? `\nConteúdo dos links enviados:\n${lidos.join("\n\n")}` : ""}`
     // "Sem interesse" do mês: motivo, de quem era, quem marcou (só o Diretor vê esta tela).
     const semInteresse: any[] = await db.query(
       `SELECT l.id, l.name AS nome, ${CANAL_SQL} AS canal, l."perdaMotivo" AS motivo, l."perdaEm" AS em,
-         c.name AS corretor, p.name AS "marcadoPor"
+         c.name AS corretor, p.name AS "marcadoPor",
+         -- Quando o corretor RECEBEU o lead (fila → transferência → entrada), pra ver quanto tempo levou até o "sem interesse".
+         COALESCE(
+           (SELECT max(a."assignedAt") FROM lead_queue_assignments a WHERE a."leadId" = l.id::text AND a."assignedToId" = l."perdaCorretorId" AND a."assignedAt" <= l."perdaEm"),
+           CASE WHEN l."transferidoEm" <= l."perdaEm" THEN l."transferidoEm" END,
+           l."createdAt"
+         ) AS "recebidoEm"
        FROM leads l
        LEFT JOIN users c ON c.id::text = l."perdaCorretorId"
        LEFT JOIN users p ON p.id::text = l."perdaPorId"
