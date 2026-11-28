@@ -37,6 +37,7 @@ describe("Bolsão", () => {
     const leads = {
       find: async () => [{ id: "1", name: "Ana", phone: "21999", empreendimento: "Stillo", bolsaoEm: new Date(), responsavel: { name: "Carla" } }],
       query: async () => [{ nome: "Bia", total: 3 }],
+      count: async () => 693,
     } as any;
     const s = new BolsaoService(leads, {} as any, hist);
     const c = await s.lista({ role: "corretor", active: true } as any);
@@ -47,6 +48,7 @@ describe("Bolsão", () => {
     expect(d.leads[0]).toHaveProperty("name", "Ana");
     expect(d.leads[0]).toHaveProperty("responsavel", "Carla");
     expect(d).toHaveProperty("pegaramHoje", [{ nome: "Bia", total: 3 }]);
+    expect(c).toHaveProperty("total", 693); // total real, não o limite de 300 da lista
   });
 
   it("2º a clicar não leva o lead", async () => {

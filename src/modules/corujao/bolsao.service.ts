@@ -144,6 +144,8 @@ export class BolsaoService {
       podePegar: await this.podePegar(user),
       horas: BOLSAO_HORAS,
       limiteDia: BOLSAO_LIMITE_DIA,
+      // A lista vem com no máx. 300; o total real desce conforme os corretores pegam.
+      total: await this.leadsRepo.count({ where: { bolsao: true } as any }),
       // Diretor: quem pegou do Bolsão hoje e quantos (limite 20/dia).
       ...(ehDiretor ? { pegaramHoje: await this.pegaramHoje() } : {}),
       leads: leads.map((l) => ({
