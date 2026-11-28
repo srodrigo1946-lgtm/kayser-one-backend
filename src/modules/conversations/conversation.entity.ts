@@ -64,6 +64,10 @@ export class Conversation {
   @Column({ type: "int", default: 0 })
   unreadCount: number;
 
+  // Lead pego do Bolsão (28/11): quem não é Diretor só vê mensagens a partir daqui (conversa limpa pro novo corretor).
+  @Column({ type: "timestamp", nullable: true })
+  limpaDesde: Date | null;
+
   // Etiquetas da conversa (ex.: agendamento, visita_realizada, venda_ganha).
   // simple-array guarda como texto separado por vírgula.
   @Column({ type: "simple-array", nullable: true })

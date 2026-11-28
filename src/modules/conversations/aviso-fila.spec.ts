@@ -1,4 +1,13 @@
-import { ehAvisoDaFila } from "./conversations.service";
+import { ehAvisoDaFila, antesDaLimpeza } from "./conversations.service";
+
+describe("antesDaLimpeza (lead pego do Bolsão: conversa limpa pro novo corretor)", () => {
+  it("esconde só o que veio antes de pegar", () => {
+    const conv = { limpaDesde: new Date("2026-11-28T17:00:00Z") };
+    expect(antesDaLimpeza(conv, new Date("2026-11-27T21:36:00Z"))).toBe(true);
+    expect(antesDaLimpeza(conv, new Date("2026-11-28T17:05:00Z"))).toBe(false);
+    expect(antesDaLimpeza({ limpaDesde: null }, new Date())).toBe(false);
+  });
+});
 
 describe("ehAvisoDaFila (cargos não veem por quais corretores o lead passou)", () => {
   it("reconhece o aviso de passagem da fila", () => {

@@ -205,7 +205,8 @@ export class BolsaoService {
       .andWhere("bolsao = true")
       .execute();
     if (!r.affected) throw new ForbiddenException("Esse lead já foi pego por outra pessoa. Atualize a lista.");
-    await this.convRepo.update({ leadId }, { assignedToId: user.id }).catch(() => {});
+    // Conversa limpa pro novo corretor: não vê o que o corretor antigo falou (Rodrigo 28/11; Diretor vê tudo).
+    await this.convRepo.update({ leadId }, { assignedToId: user.id, limpaDesde: () => "now()" } as any).catch(() => {});
     await this.history
       .log({
         leadId,

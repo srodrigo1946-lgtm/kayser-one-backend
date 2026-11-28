@@ -59,6 +59,16 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`ALTER TABLE lead_queue_settings ADD COLUMN IF NOT EXISTS "whatsappCaiuEm" timestamp DEFAULT '2026-11-06 10:00:00'`);
         await this.dataSource.query(`ALTER TABLE lead_queue_settings ALTER COLUMN "whatsappCaiuEm" DROP DEFAULT`);
       }],
+      // Bolsão (28/11): conversa limpa pro corretor que pega. Leads já pegos ganham a data em que foram pegos.
+      ["conversaLimpaBolsao", async () => {
+        await this.dataSource.query(`ALTER TABLE conversations ADD COLUMN IF NOT EXISTS "limpaDesde" timestamp`);
+        await this.dataSource.query(
+          `UPDATE conversations c SET "limpaDesde" = h.pego
+             FROM (SELECT "leadId"::text AS lid, max("createdAt") AS pego FROM lead_history
+                    WHERE description LIKE 'Bolsão: pego por%' GROUP BY 1) h
+            WHERE c."leadId"::text = h.lid AND c."limpaDesde" IS NULL`
+        );
+      }],
       // Tathy / Custo por Lead (13/11): tempo na etapa, motivo de "sem interesse" e anúncios por dia.
       ["tathy", async () => {
         const q = (s: string) => this.dataSource.query(s);

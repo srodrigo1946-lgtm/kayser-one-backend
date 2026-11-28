@@ -102,6 +102,11 @@ export function extrairEmail(texto: string): string | null {
  * inclusive a boas-vindas do anúncio. Os cargos NÃO veem (se o lead passou pro próximo,
  * mostraria o nome do corretor anterior — Rodrigo 25/11) — só o Diretor.
  */
+/** Mensagem de antes do lead ser pego do Bolsão (só o Diretor vê). */
+export function antesDaLimpeza(conv: { limpaDesde?: Date | null }, quando?: Date | null): boolean {
+  return !!conv.limpaDesde && !!quando && new Date(quando).getTime() < new Date(conv.limpaDesde).getTime();
+}
+
 export function ehAvisoDaFila(texto?: string | null): boolean {
   return /ser[aá] atendid[oa] pelo nosso especialista/i.test(texto || "");
 }
@@ -197,7 +202,7 @@ export class ConversationsService {
     const convs = await qb.getMany();
     if (user.role !== UserRole.DIRETOR) {
       // A prévia da lista também não pode mostrar o aviso da fila pros cargos.
-      for (const c of convs) if (ehAvisoDaFila(c.lastMessage)) (c as any).lastMessage = "";
+      for (const c of convs) if (ehAvisoDaFila(c.lastMessage) || antesDaLimpeza(c, c.lastMessageAt)) (c as any).lastMessage = "";
     }
     return convs;
   }
@@ -465,7 +470,8 @@ export class ConversationsService {
       order: { createdAt: "ASC" },
     });
     // Cargos veem a conversa (cliente + Kayser + corretor), sem os avisos da fila.
-    const rows = user.role === UserRole.DIRETOR ? todas : todas.filter((m) => !ehAvisoDaFila(m.content));
+    // Lead pego do Bolsão: o novo corretor começa com a conversa limpa (sem a do corretor antigo).
+    const rows = user.role === UserRole.DIRETOR ? todas : todas.filter((m) => !ehAvisoDaFila(m.content) && !antesDaLimpeza(conv, m.createdAt));
     // Não envia o mediaKey (pode ser um data URI enorme); expõe só se há mídia.
     const messages = rows.map((m) => {
       const { mediaKey, ...rest } = m;
