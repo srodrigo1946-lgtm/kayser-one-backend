@@ -517,6 +517,70 @@ export class LeadsService {
   }
 
   /** Números da planilha sem WhatsApp (pelo número central da Evolution). */
+  /** Verificação "leads sem WhatsApp" (Rodrigo 29/11): roda em 2º plano; a prévia fica aqui até limpar. */
+  private zap: { rodando: boolean; verificados: number; total: number; lista: { id: string; nome: string; telefone: string; etapa: string; corretor: string; criado: string }[]; erro?: string; fim?: Date } | null = null;
+
+  /** Começa a verificar todos os leads (não mexe em nada — só monta a prévia). */
+  async verificarSemWhatsapp() {
+    if (this.zap?.rodando) return this.zap;
+    // Fora: venda, pasta/documentação/aprovação e quem já mandou mensagem pelo WhatsApp (tem WhatsApp com certeza).
+    const leads: { id: string; name: string; phone: string; whatsapp: string; status: string; createdAt: Date; corretor: string }[] =
+      await this.leadsRepo.query(
+        `SELECT l.id, l.name, l.phone, l.whatsapp, l.status::text AS status, l."createdAt", COALESCE(u.name, '—') AS corretor
+           FROM leads l LEFT JOIN users u ON u.id = l."responsavelId"
+          WHERE l.status::text NOT IN ('venda_ganha','subida_pasta','documentacao','aprovacao')
+            AND NOT EXISTS (SELECT 1 FROM conversations c JOIN messages m ON m."conversationId" = c.id
+                             WHERE c."leadId"::text = l.id::text AND m.direction = 'in')`
+      );
+    const tel = (l: { phone: string; whatsapp: string }) => [l.whatsapp, l.phone].map((t) => String(t || "").replace(/\D/g, "")).filter((t) => t.length >= 10);
+    const comTel = leads.filter((l) => tel(l).length);
+    this.zap = { rodando: true, verificados: 0, total: comTel.length, lista: [] };
+    const estado = this.zap;
+    (async () => {
+      try {
+        // ponytail: 50 por consulta + pausa de 3 s (proteção do número central), roda em memória — reinício do servidor perde a prévia.
+        for (let i = 0; i < comTel.length; i += 50) {
+          const lote = comTel.slice(i, i + 50);
+          const sem = await this.numerosSemWhatsapp(lote.flatMap(tel));
+          for (const l of lote) {
+            // Sem WhatsApp = TODOS os números do lead voltaram "não existe".
+            if (tel(l).every((t) => sem.has(comCodigoBrasil(t)))) {
+              estado.lista.push({ id: l.id, nome: l.name, telefone: tel(l)[0], etapa: l.status, corretor: l.corretor, criado: new Date(l.createdAt).toISOString() });
+            }
+          }
+          estado.verificados = Math.min(comTel.length, i + 50);
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      } catch (e: any) {
+        estado.erro = e?.message || "falhou";
+      } finally {
+        estado.rodando = false;
+        estado.fim = new Date();
+      }
+    })();
+    return { rodando: true, verificados: 0, total: comTel.length };
+  }
+
+  /** Andamento + prévia da verificação. */
+  statusSemWhatsapp() {
+    return this.zap ?? { rodando: false, verificados: 0, total: 0, lista: [] };
+  }
+
+  /** Remove do Kayser os leads da prévia (só os ids aprovados que estão na prévia). Conversas ficam soltas, não apagadas. */
+  async limparSemWhatsapp(ids?: string[]) {
+    if (!this.zap || this.zap.rodando) throw new BadRequestException("Rode a verificação e espere terminar antes de limpar.");
+    const naPrevia = new Set(this.zap.lista.map((l) => l.id));
+    const alvo = (ids?.length ? ids : [...naPrevia]).filter((id) => naPrevia.has(id));
+    let removidos = 0;
+    for (const id of alvo) {
+      await this.leadsRepo.query(`UPDATE conversations SET "naoLead" = true, "leadId" = NULL, "assignedToId" = NULL WHERE "leadId"::text = $1`, [id]).catch(() => null);
+      if (await this.leadsRepo.delete({ id }).then(() => true).catch(() => false)) removidos++;
+    }
+    this.zap.lista = this.zap.lista.filter((l) => !alvo.includes(l.id));
+    this.logger.log(`Sem WhatsApp: ${removidos} lead(s) removidos.`);
+    return { removidos, restantes: this.zap.lista.length };
+  }
+
   private async numerosSemWhatsapp(telefones: string[]): Promise<Set<string>> {
     if (!telefones.length) return new Set();
     const d = await Promise.resolve()

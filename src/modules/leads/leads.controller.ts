@@ -24,11 +24,15 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsString } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, IsString } from "class-validator";
 
 class TransferirLeadsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsString({ each: true }) leadIds: string[];
   @IsString() responsavelId: string;
+}
+
+class IdsSemZapDto {
+  @IsOptional() @IsArray() @IsString({ each: true }) ids?: string[];
 }
 
 @ApiTags("Leads")
@@ -52,6 +56,30 @@ export class LeadsController {
     // Teto de 500 por página na API (o front pede até 50): ninguém puxa a base inteira de uma vez.
     const porPagina = Math.min(500, Number(limit) || 50);
     return this.leadsService.findAll({ status, responsavelId, equipeDe, search, page, limit: porPagina, user: req.user });
+  }
+
+  @Get("sem-whatsapp")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Andamento e prévia dos leads sem WhatsApp — só o Diretor" })
+  semWhatsapp() {
+    return this.leadsService.statusSemWhatsapp();
+  }
+
+  @Post("sem-whatsapp/verificar")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Começa a verificar quais leads não têm WhatsApp (não apaga nada)" })
+  verificarSemWhatsapp() {
+    return this.leadsService.verificarSemWhatsapp();
+  }
+
+  @Post("sem-whatsapp/limpar")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Remove do Kayser os leads sem WhatsApp da prévia — só o Diretor" })
+  limparSemWhatsapp(@Body() dto: IdsSemZapDto) {
+    return this.leadsService.limparSemWhatsapp(dto?.ids);
   }
 
   @Get(":id")
