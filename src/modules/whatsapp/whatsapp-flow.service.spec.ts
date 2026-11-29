@@ -92,6 +92,14 @@ describe("WhatsappFlowService.parseEvolutionMessage", () => {
     expect(r.ad?.campaign).toBe("campanha-lancamento");
   });
 
+  it("ctwaPayload em bytes NÃO vira campanha (cartão mostrava {\"0\":65,...})", () => {
+    const { textoCurto } = require("./whatsapp-flow.service");
+    expect(textoCurto({ 0: 65, 1: 102 })).toBeUndefined();
+    expect(textoCurto('{"0":65,"1":102}')).toBeUndefined();
+    expect(textoCurto("x".repeat(200))).toBeUndefined();
+    expect(textoCurto("  Agende sua visita! DUET ")).toBe("Agende sua visita! DUET");
+  });
+
   it("detecta anúncio mesmo SEM externalAdReply nenhum", () => {
     const r = parse({
       instance: "user_diretor",

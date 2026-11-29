@@ -115,15 +115,22 @@ Nós mandamos uma mensagem para este cliente e ele respondeu com uma pergunta ou
  * título, texto, imagem e link. A imagem vem como URL (thumbnailUrl/mediaUrl) ou em base64
  * (thumbnail). Sem título nem imagem, não há o que mostrar → undefined.
  */
+/** Texto curto e legível (nome de campanha); bytes/objeto/código longo → undefined. */
+export function textoCurto(v: unknown, max = 120): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  return t && t.length <= max && !t.startsWith("{") ? t : undefined;
+}
+
 export function cartaoDoAnuncio(ext: any, platform: string): string | undefined {
   if (!ext || typeof ext !== "object") return undefined;
   const thumb = typeof ext.thumbnail === "string" && ext.thumbnail.length > 100 ? `data:image/jpeg;base64,${ext.thumbnail}` : undefined;
   const imagem = ext.thumbnailUrl || ext.originalImageUrl || thumb || (ext.mediaType === 1 || ext.mediaType === "IMAGE" ? ext.mediaUrl : undefined);
-  const titulo = ext.title || undefined;
+  const titulo = textoCurto(ext.title);
   if (!titulo && !imagem) return undefined;
   return JSON.stringify({
     titulo,
-    texto: ext.body || ext.description || undefined,
+    texto: textoCurto(ext.body, 300) || textoCurto(ext.description, 300),
     imagem: imagem || undefined,
     link: ext.sourceUrl || ext.mediaUrl || undefined,
     video: ext.mediaType === 2 || ext.mediaType === "VIDEO" || undefined,
@@ -751,9 +758,10 @@ export class WhatsappFlowService {
       const platform = hay.includes("insta") ? "instagram" : hay.includes("tiktok") ? "tiktok" : "facebook";
       ad = {
         platform,
-        campaign: ext.title || ext.sourceId || ref.ctwaPayload || undefined,
+        // Só texto de verdade: o ctwaPayload às vezes vem em BYTES ({"0":65,...}) e virava "campanha" gigante (29/11).
+        campaign: textoCurto(ext.title) || textoCurto(ext.sourceId) || textoCurto(ref.ctwaPayload),
         // Texto do anúncio (legenda/descrição): ajuda a saber de qual empreendimento é.
-        texto: ext.body || ext.description || undefined,
+        texto: textoCurto(ext.body, 1000) || textoCurto(ext.description, 1000),
         preview: cartaoDoAnuncio(ext, platform),
       };
     } else {
