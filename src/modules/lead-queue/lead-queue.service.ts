@@ -21,7 +21,7 @@ export function formatarVisita(d: Date): string {
   return `${dia} às ${hora}`;
 }
 import { EscalaService } from "../escala/escala.service";
-import { PlantaoService } from "../plantao/plantao.service";
+import { PlantaoService, hojeSP } from "../plantao/plantao.service";
 import { ConversationsService } from "../conversations/conversations.service";
 import { WhatsappService } from "../whatsapp/whatsapp.service";
 import { ConfigService } from "@nestjs/config";
@@ -829,8 +829,8 @@ export class LeadQueueService {
 
   /** Métricas do dia (não expõe conteúdo das conversas). */
   async getBoard() {
-    const since = new Date();
-    since.setHours(0, 0, 0, 0);
+    // "Hoje" = desde a meia-noite de Brasília (o servidor roda em UTC: setHours(0) começava às 21h da véspera).
+    const since = new Date(`${hojeSP()}T00:00:00-03:00`);
     const list = await this.assignRepo
       .createQueryBuilder("a")
       .where("a.assignedAt >= :since", { since })
