@@ -367,12 +367,12 @@ export class LeadQueueService {
     });
     if (aberta) return aberta;
 
-    // SDR sem ninguém cadastrado → fila normal (nenhum lead fica parado).
-    const g: Grupo | null = input.swat ? "swat" : input.sdr && (s.sdrMemberIds ?? []).filter(Boolean).length ? "sdr" : null;
+    // Lead SDR NUNCA cai na fila normal (Rodrigo 30/11): sem SDR de plantão, espera.
+    const g: Grupo | null = input.swat ? "swat" : input.sdr ? "sdr" : null;
     if (g) {
       const flags = { swat: g === "swat", sdr: g === "sdr" };
-      // Marca o lead SWAT: vai pro Kanban SWAT.
-      if (g === "swat" && input.leadId) await this.leadsRepo.update(input.leadId, { swat: true } as any);
+      // Marca o lead: SWAT → Kanban SWAT; SDR → selo 🎧 SDR.
+      if (input.leadId) await this.leadsRepo.update(input.leadId, (g === "swat" ? { swat: true } : { sdr: true }) as any);
       const grupo = await this.grupoDoTurno(s, g);
       if (grupo.length === 0) {
         this.logger.log(`Lead ${g.toUpperCase()} ${input.conversationId} sem ${g.toUpperCase()} de plantão → aguardando.`);
@@ -470,7 +470,7 @@ export class LeadQueueService {
    */
   async planilhaParaSdr(importId: string): Promise<{ naFila: number }> {
     const s = await this.getSettings();
-    if (!(s.sdrMemberIds ?? []).filter(Boolean).length) throw new BadRequestException("Inclua pelo menos um corretor na Fila SDR antes.");
+    if (!s.enabled) throw new BadRequestException("A fila está desligada (Fila de Leads → Fila ligada).");
     const ids: { id: string }[] = await this.leadsRepo.query(
       `SELECT l.id FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
         WHERE l."importLote" = $1 AND l.status::text = 'novo_lead' AND (l."responsavelId" IS NULL OR u.role = 'diretor')`,

@@ -95,11 +95,11 @@ describe("Fila SWAT (11/11)", () => {
     expect(await v.svc.enqueueLead({ conversationId: "c2", leadId: "L1", sdr: true })).toMatchObject({ status: "aguardando", sdr: true });
   });
 
-  it("SDR sem ninguém cadastrado: formulário cai na fila normal (não fica parado)", async () => {
+  it("SDR sem ninguém cadastrado: NÃO cai na fila normal, espera um SDR", async () => {
     const m = make({ ...base(), sdrMemberIds: [] }, [], ["A", "B"]);
     const a = await m.svc.enqueueLead({ conversationId: "c1", leadId: "L1", sdr: true });
-    expect(a).toMatchObject({ status: "pendente" });
-    expect(a!.sdr).toBeFalsy();
+    expect(a).toMatchObject({ status: "aguardando", assignedToId: "", sdr: true });
+    expect(await m.svc.liberarAguardando()).toBe(0); // turno com corretores normais: continua esperando
   });
 
   it("lista SWAT: só corretor ativo, sem repetir, máximo 16", async () => {
