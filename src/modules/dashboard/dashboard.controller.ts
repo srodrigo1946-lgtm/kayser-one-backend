@@ -1,14 +1,58 @@
-import { Controller, Get, Query, UseGuards, Request } from "@nestjs/common";
+import { Controller, Get, Post, Body, Param, Query, UseGuards, Request, Res, NotFoundException } from "@nestjs/common";
+import { Response } from "express";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { IsArray, IsEmail, IsOptional, IsString } from "class-validator";
 import { DashboardService } from "./dashboard.service";
+import { RelatorioGerentesService, semanaAnterior } from "./relatorio-gerentes.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { RolesGuard } from "../../common/guards/roles.guard";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { UserRole } from "../users/user.entity";
+
+class EnviarRelatorioDto {
+  @IsOptional() @IsArray() @IsString({ each: true }) ids?: string[];
+  @IsOptional() @IsEmail() para?: string;
+}
 
 @ApiTags("Dashboard")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller("dashboard")
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(
+    private readonly dashboardService: DashboardService,
+    private readonly relatorio: RelatorioGerentesService
+  ) {}
+
+  @Get("relatorio-gerentes")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Gerentes que recebem o relatório semanal do time — só Diretor" })
+  async relatorioGerentes() {
+    const gs = await this.relatorio.gerentes();
+    return { semana: semanaAnterior(), gerentes: gs.map((g) => ({ id: g.id, nome: g.nome, email: g.email, corretores: g.corretores.length })) };
+  }
+
+  @Get("relatorio-gerentes/:id/:tipo")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Baixa o PDF ou o Excel do relatório de um gerente (tipo=pdf|xlsx) — só Diretor" })
+  async relatorioArquivo(@Param("id") id: string, @Param("tipo") tipo: string, @Res() res: Response) {
+    const a = await this.relatorio.arquivos(id);
+    if (!a) throw new NotFoundException("Gerente não encontrado.");
+    const xlsx = tipo === "xlsx";
+    res.setHeader("Content-Type", xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="relatorio-equipe.${xlsx ? "xlsx" : "pdf"}"`);
+    res.send(Buffer.from(xlsx ? a.xlsx : a.pdf));
+  }
+
+  @Post("relatorio-gerentes/enviar")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Envia o relatório semanal por e-mail a cada gerente (só o time dele), Diretor em cópia" })
+  enviarRelatorio(@Body() dto: EnviarRelatorioDto, @Request() req: any) {
+    return this.relatorio.enviar(req.user.email, dto?.ids, dto?.para);
+  }
 
   @Get("metrics")
   @ApiOperation({ summary: "Métricas gerais do dashboard" })
