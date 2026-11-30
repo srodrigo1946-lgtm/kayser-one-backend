@@ -801,8 +801,11 @@ export class LeadsService {
     const soMinhas = user.role !== UserRole.DIRETOR;
     const rows: any[] = await this.leadsRepo.manager.query(
       `SELECT i.id, i.nome, i."userName", i.total, i."createdAt",
-              (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id) AS restantes
-         FROM lead_imports i
+              (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id) AS restantes,
+              (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id AND l."reengajadoEm" IS NULL AND l."filaEquipeId" IS NOT NULL) AS "naEquipe",
+              (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id AND l."reengajadoEm" IS NULL AND l."viaSdr" = true) AS "naSdr",
+              (u.role IN ('superintendente', 'gerente_geral', 'gerente') AND u."empresaId" IS NULL) AS "podeEquipe"
+         FROM lead_imports i LEFT JOIN users u ON u.id::text = i."userId"::text
         WHERE i.apagado = false ${soMinhas ? `AND i."userId" = $1` : ""}
         ORDER BY i."createdAt" DESC
         LIMIT 30`,
@@ -843,6 +846,43 @@ export class LeadsService {
   }
 
   /**
+   * Chave da planilha (Rodrigo 30/11): troca o destino dos leads que a IA AINDA NÃO chamou —
+   * nenhuma fila, Fila da Equipe (planilha de gestor) ou Fila SDR (só o Diretor).
+   * Quem já foi chamado segue o caminho em que estava.
+   */
+  async destinoImportacao(importId: string, destino: "nenhuma" | "equipe" | "sdr", user: User) {
+    const imp: any[] = await this.leadsRepo.manager.query(
+      `SELECT i."userId"::text AS "userId", u.role FROM lead_imports i LEFT JOIN users u ON u.id::text = i."userId"::text WHERE i.id = $1`,
+      [importId]
+    );
+    if (!imp.length) throw new NotFoundException("Importação não encontrada.");
+    const diretor = user.role === UserRole.DIRETOR;
+    if (!diretor && imp[0].userId !== user.id) throw new ForbiddenException("Só o Diretor ou quem subiu a planilha.");
+    if (destino === "sdr" && !diretor) throw new ForbiddenException("Só o Diretor manda para a Fila SDR.");
+    const m = this.leadsRepo.manager;
+    // Tira dos dois caminhos (só quem ainda não foi chamado) e põe no escolhido.
+    await m.query(`UPDATE leads SET "filaEquipeId" = NULL, "viaSdr" = false WHERE "importLote" = $1 AND "reengajadoEm" IS NULL`, [importId]);
+    if (destino === "equipe") return this.mandarImportacaoParaFila(importId, user);
+    if (destino === "sdr") {
+      // Planilha de gestor: os leads com ele/time dele; planilha do Diretor: com o Diretor ou sem dono.
+      const escopo = imp[0].role === UserRole.DIRETOR ? [] : await this.users.getScopeIds({ id: imp[0].userId, role: imp[0].role } as User);
+      const r: any[] = await m.query(
+        `UPDATE leads l SET "viaSdr" = true, "corujaoLiberado" = false
+           FROM leads x LEFT JOIN users u ON u.id::text = x."responsavelId"::text
+          WHERE l.id = x.id AND x."importLote" = $1 AND x."reengajadoEm" IS NULL AND x.status::text <> 'venda_ganha'
+            AND (x."responsavelId" IS NULL OR u.role = 'diretor' OR x."responsavelId"::text = ANY($2))
+          RETURNING l.id`,
+        [importId, escopo ?? []]
+      );
+      const lista = Array.isArray(r[0]) ? r[0] : r;
+      this.logger.log(`Planilha ${importId} → Fila SDR por ${user.name}: ${lista.length} lead(s).`);
+      return { naFila: lista.length };
+    }
+    this.logger.log(`Planilha ${importId} tirada das filas por ${user.name}.`);
+    return { naFila: 0 };
+  }
+
+  /**
    * Apaga TODOS os leads de uma planilha (subiu errado). Não bloqueia os telefones
    * (dá pra subir de novo). Conversas ficam, só desvinculadas do lead.
    */
@@ -852,13 +892,13 @@ export class LeadsService {
     if (user.role !== UserRole.DIRETOR && imp[0].userId !== user.id) {
       throw new ForbiddenException("Você só pode apagar as planilhas que você subiu.");
     }
-    // Diretor apaga a planilha toda; os outros cargos só os leads que AINDA estão com eles
-    // (os já repassados pra outra pessoa ficam — só o Diretor apaga lead de vez).
-    const soMeus = user.role !== UserRole.DIRETOR;
+    // Diretor apaga a planilha toda; gerentes (30/11) os leads com eles ou com o time deles;
+    // corretor só os que ainda estão com ele. Os que foram pra fora do time ficam.
+    const escopo = await this.users.getScopeIds(user);
     const ids: string[] = (
       await this.leadsRepo.manager.query(
-        `SELECT id FROM leads WHERE "importLote" = $1${soMeus ? ` AND "responsavelId" = $2` : ""}`,
-        soMeus ? [importId, user.id] : [importId]
+        `SELECT id FROM leads WHERE "importLote" = $1${escopo ? ` AND "responsavelId"::text = ANY($2)` : ""}`,
+        escopo ? [importId, escopo] : [importId]
       )
     ).map((r: any) => r.id);
     if (ids.length) {

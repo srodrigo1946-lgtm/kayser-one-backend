@@ -24,7 +24,11 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, IsString } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString } from "class-validator";
+
+class DestinoPlanilhaDto {
+  @IsIn(["nenhuma", "equipe", "sdr"]) destino: "nenhuma" | "equipe" | "sdr";
+}
 
 class TransferirLeadsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsString({ each: true }) leadIds: string[];
@@ -171,6 +175,12 @@ export class LeadsController {
   @ApiOperation({ summary: "Mandar uma planilha já subida para a Fila da Equipe de quem subiu" })
   mandarImportacaoParaFila(@Param("importId", ParseUUIDPipe) importId: string, @Request() req: any) {
     return this.leadsService.mandarImportacaoParaFila(importId, req.user);
+  }
+
+  @Post("import/:importId/destino")
+  @ApiOperation({ summary: "Chave da planilha: nenhuma fila, Fila da Equipe ou Fila SDR (Diretor)" })
+  destinoImportacao(@Param("importId", ParseUUIDPipe) importId: string, @Body() dto: DestinoPlanilhaDto, @Request() req: any) {
+    return this.leadsService.destinoImportacao(importId, dto.destino, req.user);
   }
 
   @Delete("import/:importId")

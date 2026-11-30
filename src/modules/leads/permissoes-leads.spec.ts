@@ -2,9 +2,10 @@ import { ForbiddenException } from "@nestjs/common";
 import { LeadsService } from "./leads.service";
 import { UserRole } from "../users/user.entity";
 
-function servico(query: (q: string, p?: any[]) => any) {
+function servico(query: (q: string, p?: any[]) => any, escopo: string[] | null = ["c1"]) {
   const leadsRepo: any = { manager: { query: async (q: string, p?: any[]) => query(q, p) } };
-  return new LeadsService(leadsRepo, {} as any, {} as any, {} as any, {} as any, { get: () => undefined } as any);
+  const users: any = { getScopeIds: async () => escopo };
+  return new LeadsService(leadsRepo, {} as any, {} as any, {} as any, users, { get: () => undefined } as any);
 }
 
 describe("Permissões de leads (segurança 02/10)", () => {
@@ -25,9 +26,46 @@ describe("Permissões de leads (segurança 02/10)", () => {
     });
     const r = await s.apagarImportacao("imp", { id: "c1", name: "C", role: UserRole.CORRETOR } as any);
     const sel = qs.find((x) => x.q.startsWith("SELECT id FROM leads"))!;
-    expect(sel.q).toContain(`"responsavelId" = $2`);
-    expect(sel.p).toEqual(["imp", "c1"]);
+    expect(sel.q).toContain(`"responsavelId"::text = ANY($2)`);
+    expect(sel.p).toEqual(["imp", ["c1"]]);
     expect(r).toEqual({ removidos: 1, mantidos: 2 });
     expect(qs.some((x) => x.q.includes("apagado = true"))).toBe(false); // ainda tem lead da planilha
+  });
+
+  it("apagar planilha: gerente apaga os leads com ele e com o time dele (30/11)", async () => {
+    const qs: { q: string; p?: any[] }[] = [];
+    const s = servico(async (q, p) => {
+      qs.push({ q, p });
+      if (q.includes("FROM lead_imports")) return [{ id: "imp", userId: "g1" }];
+      if (q.startsWith("SELECT id FROM leads")) return [{ id: "l1" }, { id: "l2" }];
+      if (q.includes("COUNT(*)")) return [{ n: 0 }];
+      return [];
+    }, ["g1", "c1", "c2"]);
+    const r = await s.apagarImportacao("imp", { id: "g1", name: "G", role: UserRole.GERENTE } as any);
+    expect(qs.find((x) => x.q.startsWith("SELECT id FROM leads"))!.p).toEqual(["imp", ["g1", "c1", "c2"]]);
+    expect(r).toEqual({ removidos: 2, mantidos: 0 });
+    expect(qs.some((x) => x.q.includes("apagado = true"))).toBe(true);
+  });
+
+  it("chave da planilha: SDR só Diretor; troca tira do caminho antigo e marca o novo (30/11)", async () => {
+    const qs: { q: string; p?: any[] }[] = [];
+    const s = servico(async (q, p) => {
+      qs.push({ q, p });
+      if (q.includes("FROM lead_imports")) return [{ userId: "g1", role: UserRole.GERENTE }];
+      if (q.includes(`"viaSdr" = true`)) return [{ id: "l1" }, { id: "l2" }];
+      return [];
+    }, ["g1", "c1"]);
+    await expect(s.destinoImportacao("imp", "sdr", { id: "g1", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
+    const r = await s.destinoImportacao("imp", "sdr", { id: "d", name: "D", role: UserRole.DIRETOR } as any);
+    expect(r).toEqual({ naFila: 2 });
+    expect(qs.some((x) => x.q.includes(`"filaEquipeId" = NULL, "viaSdr" = false`) && x.q.includes(`"reengajadoEm" IS NULL`))).toBe(true);
+    expect(qs.find((x) => x.q.includes(`"viaSdr" = true`))!.p).toEqual(["imp", ["g1", "c1"]]);
+    await expect(s.destinoImportacao("imp", "nenhuma", { id: "g1", name: "G", role: UserRole.GERENTE } as any)).resolves.toEqual({ naFila: 0 });
+    await expect(s.destinoImportacao("imp", "nenhuma", { id: "g2", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it("apagar planilha: gerente não apaga planilha de outro", async () => {
+    const s = servico(async (q) => (q.includes("FROM lead_imports") ? [{ id: "imp", userId: "outro" }] : []), ["g1"]);
+    await expect(s.apagarImportacao("imp", { id: "g1", name: "G", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
