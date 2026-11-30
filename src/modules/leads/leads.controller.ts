@@ -27,7 +27,7 @@ import { UserRole } from "../users/user.entity";
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString } from "class-validator";
 
 class DestinoPlanilhaDto {
-  @IsIn(["nenhuma", "equipe", "sdr"]) destino: "nenhuma" | "equipe" | "sdr";
+  @IsIn(["nenhuma", "equipe", "sdr", "swat"]) destino: "nenhuma" | "equipe" | "sdr" | "swat";
 }
 
 class TransferirLeadsDto {

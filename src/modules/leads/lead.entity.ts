@@ -149,6 +149,10 @@ export class Lead {
   @Column({ default: false })
   viaSdr: boolean;
 
+  // Planilha do Diretor → Fila SWAT (Rodrigo 30/11): mesmo caminho, "sim" → Fila SWAT.
+  @Column({ default: false })
+  viaSwat: boolean;
+
   // Bolsão (20/11): lead SWAT parado 48h na 1ª etapa → qualquer um do K1 pode pegar.
   @Column({ default: false })
   bolsao: boolean;

@@ -1,4 +1,4 @@
-import { ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { LeadsService } from "./leads.service";
 import { UserRole } from "../users/user.entity";
 
@@ -47,21 +47,30 @@ describe("Permissões de leads (segurança 02/10)", () => {
     expect(qs.some((x) => x.q.includes("apagado = true"))).toBe(true);
   });
 
-  it("chave da planilha: SDR só Diretor; troca tira do caminho antigo e marca o novo (30/11)", async () => {
+  it("chave da planilha: SDR só na planilha do Diretor; troca tira do caminho antigo e marca o novo (30/11)", async () => {
     const qs: { q: string; p?: any[] }[] = [];
+    let dono = { userId: "g1", role: UserRole.GERENTE };
     const s = servico(async (q, p) => {
       qs.push({ q, p });
-      if (q.includes("FROM lead_imports")) return [{ userId: "g1", role: UserRole.GERENTE }];
+      if (q.includes("FROM lead_imports")) return [dono];
       if (q.includes(`"viaSdr" = true`)) return [{ id: "l1" }, { id: "l2" }];
+      if (q.includes(`"viaSwat" = true`)) return [{ id: "l3" }];
       return [];
-    }, ["g1", "c1"]);
+    });
+    const diretor = { id: "d", name: "D", role: UserRole.DIRETOR } as any;
+    // Planilha de gerente: nem o gerente nem o Diretor mandam pra SDR — e nada é mexido.
     await expect(s.destinoImportacao("imp", "sdr", { id: "g1", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
-    const r = await s.destinoImportacao("imp", "sdr", { id: "d", name: "D", role: UserRole.DIRETOR } as any);
-    expect(r).toEqual({ naFila: 2 });
-    expect(qs.some((x) => x.q.includes(`"filaEquipeId" = NULL, "viaSdr" = false`) && x.q.includes(`"reengajadoEm" IS NULL`))).toBe(true);
-    expect(qs.find((x) => x.q.includes(`"viaSdr" = true`))!.p).toEqual(["imp", ["g1", "c1"]]);
+    await expect(s.destinoImportacao("imp", "sdr", diretor)).rejects.toBeInstanceOf(BadRequestException);
+    expect(qs.some((x) => x.q.startsWith("UPDATE"))).toBe(false);
     await expect(s.destinoImportacao("imp", "nenhuma", { id: "g1", name: "G", role: UserRole.GERENTE } as any)).resolves.toEqual({ naFila: 0 });
     await expect(s.destinoImportacao("imp", "nenhuma", { id: "g2", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
+    // Planilha do Diretor → SDR.
+    dono = { userId: "d", role: UserRole.DIRETOR };
+    expect(await s.destinoImportacao("imp", "sdr", diretor)).toEqual({ naFila: 2 });
+    expect(qs.some((x) => x.q.includes(`"filaEquipeId" = NULL, "viaSdr" = false, "viaSwat" = false`) && x.q.includes(`"reengajadoEm" IS NULL`))).toBe(true);
+    // Planilha do Diretor → SWAT; gerente não manda nem pra SWAT.
+    expect(await s.destinoImportacao("imp", "swat", diretor)).toEqual({ naFila: 1 });
+    await expect(s.destinoImportacao("imp", "swat", { id: "g1", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it("apagar planilha: gerente não apaga planilha de outro", async () => {

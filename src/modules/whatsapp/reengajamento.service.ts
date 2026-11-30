@@ -166,7 +166,10 @@ export class ReengajamentoService {
         ? []
         : (
             await this.leads.find({
-              where: { viaSdr: true, reengajadoEm: IsNull(), naoPerturbe: false } as any,
+              where: [
+                { viaSdr: true, reengajadoEm: IsNull(), naoPerturbe: false },
+                { viaSwat: true, reengajadoEm: IsNull(), naoPerturbe: false },
+              ] as any,
               order: { createdAt: "ASC" },
               take: REENGAJAR_POR_HORA * 2,
             })
@@ -217,7 +220,7 @@ export class ReengajamentoService {
           const equipe = l.filaEquipeId as string | undefined;
           // Lead da equipe: a conversa aparece pra quem é o dono (gestor, ou o corretor que já recebeu na planilha).
           if (equipe) await this.leads.query(`UPDATE conversations SET "assignedToId" = $1 WHERE id = $2`, [l.responsavelId || equipe, conv.id]).catch(() => null);
-          const texto = (equipe || l.viaSdr ? mensagemPrimeiroContato : l.segunda ? mensagemSegundaChamada : mensagemReengajar)(l.name, empreendimentoReal(l.empreendimento), i + new Date().getHours());
+          const texto = (equipe || l.viaSdr || l.viaSwat ? mensagemPrimeiroContato : l.segunda ? mensagemSegundaChamada : mensagemReengajar)(l.name, empreendimentoReal(l.empreendimento), i + new Date().getHours());
           await this.whatsapp.sendText(`user_${central}`, phone, texto);
           await this.conversations.addMessage(conv.id, texto, "out", true);
           await this.registrar(l, "enviado", undefined, equipe);
@@ -249,7 +252,7 @@ export class ReengajamentoService {
   async tratarResposta(leadId: string, texto: string, instancia: string, destino: string): Promise<boolean | "ia"> {
     const lead = await this.leads.findOne({ where: { id: leadId } });
     if (lead?.filaEquipeId) return this.respostaDaEquipe(lead, texto, instancia, destino);
-    if ((lead as any)?.viaSdr) return this.respostaViaSdr(lead!, texto, instancia, destino);
+    if ((lead as any)?.viaSdr || (lead as any)?.viaSwat) return this.respostaViaSdr(lead!, texto, instancia, destino);
     // Prazo de resposta conta da última chamada (1ª ou 2ª).
     const ultima = (lead as any)?.reengajado2Em || (lead as any)?.reengajadoEm;
     const quando = ultima ? new Date(ultima).getTime() : 0;
@@ -292,16 +295,17 @@ export class ReengajamentoService {
     if (r === "outro") return "ia";
     await this.registrar(lead, r, texto);
     if (r === "nao") return this.removerPorNao(lead, instancia, destino);
-    await this.leads.update(lead.id, { status: LeadStatus.NOVO_LEAD, viaSdr: false } as any);
+    const swat = !!(lead as any).viaSwat;
+    await this.leads.update(lead.id, { status: LeadStatus.NOVO_LEAD, viaSdr: false, viaSwat: false } as any);
     const nome = primeiroNome(lead.name);
     await this.whatsapp
       .sendText(instancia, destino, `Que ótimo${nome ? `, ${nome}` : ""}! 😊 Já vou te colocar em contato com um especialista da Kayser.`)
       .catch(() => null);
-    const a = await this.fila.distribuirLeadManual(lead.id, false, true).catch((e) => {
-      this.logger.warn(`Reengajamento SDR: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
+    const a = await this.fila.distribuirLeadManual(lead.id, swat, !swat).catch((e) => {
+      this.logger.warn(`Reengajamento ${swat ? "SWAT" : "SDR"}: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
       return null;
     });
-    this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → Fila SDR (${a?.status ?? "falhou"}).`);
+    this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → Fila ${swat ? "SWAT" : "SDR"} (${a?.status ?? "falhou"}).`);
     return true;
   }
 

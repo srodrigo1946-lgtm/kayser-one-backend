@@ -804,7 +804,9 @@ export class LeadsService {
               (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id) AS restantes,
               (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id AND l."reengajadoEm" IS NULL AND l."filaEquipeId" IS NOT NULL) AS "naEquipe",
               (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id AND l."reengajadoEm" IS NULL AND l."viaSdr" = true) AS "naSdr",
-              (u.role IN ('superintendente', 'gerente_geral', 'gerente') AND u."empresaId" IS NULL) AS "podeEquipe"
+              (SELECT COUNT(*)::int FROM leads l WHERE l."importLote" = i.id AND l."reengajadoEm" IS NULL AND l."viaSwat" = true) AS "naSwat",
+              (u.role IN ('superintendente', 'gerente_geral', 'gerente') AND u."empresaId" IS NULL) AS "podeEquipe",
+              (u.role = 'diretor') AS "doDiretor"
          FROM lead_imports i LEFT JOIN users u ON u.id::text = i."userId"::text
         WHERE i.apagado = false ${soMinhas ? `AND i."userId" = $1` : ""}
         ORDER BY i."createdAt" DESC
@@ -847,10 +849,11 @@ export class LeadsService {
 
   /**
    * Chave da planilha (Rodrigo 30/11): troca o destino dos leads que a IA AINDA NÃO chamou —
-   * nenhuma fila, Fila da Equipe (planilha de gestor) ou Fila SDR (só o Diretor).
+   * planilha de gestor: nenhuma ou Fila da Equipe; planilha do Diretor (só ele): fila normal (Corujão),
+   * Fila SDR ou Fila SWAT — a IA chama e o "sim" vai pra fila escolhida.
    * Quem já foi chamado segue o caminho em que estava.
    */
-  async destinoImportacao(importId: string, destino: "nenhuma" | "equipe" | "sdr", user: User) {
+  async destinoImportacao(importId: string, destino: "nenhuma" | "equipe" | "sdr" | "swat", user: User) {
     const imp: any[] = await this.leadsRepo.manager.query(
       `SELECT i."userId"::text AS "userId", u.role FROM lead_imports i LEFT JOIN users u ON u.id::text = i."userId"::text WHERE i.id = $1`,
       [importId]
@@ -858,24 +861,30 @@ export class LeadsService {
     if (!imp.length) throw new NotFoundException("Importação não encontrada.");
     const diretor = user.role === UserRole.DIRETOR;
     if (!diretor && imp[0].userId !== user.id) throw new ForbiddenException("Só o Diretor ou quem subiu a planilha.");
-    if (destino === "sdr" && !diretor) throw new ForbiddenException("Só o Diretor manda para a Fila SDR.");
+    const grupo = destino === "sdr" || destino === "swat";
+    if (grupo && !diretor) throw new ForbiddenException("Só o Diretor manda para a Fila SDR/SWAT.");
+    // Planilha dos gerentes não vai pra SDR/SWAT (Rodrigo 30/11) — só a do Diretor.
+    if (grupo && imp[0].role !== UserRole.DIRETOR) throw new BadRequestException("Fila SDR/SWAT é só para planilha do Diretor.");
     const m = this.leadsRepo.manager;
-    // Tira dos dois caminhos (só quem ainda não foi chamado) e põe no escolhido.
-    await m.query(`UPDATE leads SET "filaEquipeId" = NULL, "viaSdr" = false WHERE "importLote" = $1 AND "reengajadoEm" IS NULL`, [importId]);
+    // Tira de todos os caminhos (só quem ainda não foi chamado) e põe no escolhido.
+    await m.query(
+      `UPDATE leads SET "filaEquipeId" = NULL, "viaSdr" = false, "viaSwat" = false WHERE "importLote" = $1 AND "reengajadoEm" IS NULL`,
+      [importId]
+    );
     if (destino === "equipe") return this.mandarImportacaoParaFila(importId, user);
-    if (destino === "sdr") {
-      // Planilha de gestor: os leads com ele/time dele; planilha do Diretor: com o Diretor ou sem dono.
-      const escopo = imp[0].role === UserRole.DIRETOR ? [] : await this.users.getScopeIds({ id: imp[0].userId, role: imp[0].role } as User);
+    if (grupo) {
+      const col = destino === "swat" ? `"viaSwat"` : `"viaSdr"`;
+      // Leads da planilha do Diretor que ainda estão com ele ou sem dono.
       const r: any[] = await m.query(
-        `UPDATE leads l SET "viaSdr" = true, "corujaoLiberado" = false
+        `UPDATE leads l SET ${col} = true, "corujaoLiberado" = false
            FROM leads x LEFT JOIN users u ON u.id::text = x."responsavelId"::text
           WHERE l.id = x.id AND x."importLote" = $1 AND x."reengajadoEm" IS NULL AND x.status::text <> 'venda_ganha'
-            AND (x."responsavelId" IS NULL OR u.role = 'diretor' OR x."responsavelId"::text = ANY($2))
+            AND (x."responsavelId" IS NULL OR u.role = 'diretor')
           RETURNING l.id`,
-        [importId, escopo ?? []]
+        [importId]
       );
       const lista = Array.isArray(r[0]) ? r[0] : r;
-      this.logger.log(`Planilha ${importId} → Fila SDR por ${user.name}: ${lista.length} lead(s).`);
+      this.logger.log(`Planilha ${importId} → Fila ${destino.toUpperCase()} por ${user.name}: ${lista.length} lead(s).`);
       return { naFila: lista.length };
     }
     this.logger.log(`Planilha ${importId} tirada das filas por ${user.name}.`);

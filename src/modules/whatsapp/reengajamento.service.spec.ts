@@ -152,8 +152,8 @@ describe("2ª chamada (01/11)", () => {
   });
   it("planilha → SDR (30/11): IA chamou, SIM → Novo Lead e Fila SDR; NÃO → sai; outra coisa → IA", async () => {
     const { ReengajamentoService } = require("./reengajamento.service");
-    const mk = (texto: string) => {
-      const lead = { id: "L1", name: "ana", status: "novo_lead", viaSdr: true, reengajadoEm: new Date(), responsavelId: "D" };
+    const mk = (texto: string, swat = false) => {
+      const lead = { id: "L1", name: "ana", status: "novo_lead", viaSdr: !swat, viaSwat: swat, reengajadoEm: new Date(), responsavelId: "D" };
       const upd: any[] = [];
       const leads: any = { findOne: async () => lead, update: async (_id: string, d: any) => upd.push(d), delete: async () => null, query: async () => [], manager: { query: async () => [] } };
       const fila: any = { distribuirLeadManual: jest.fn(async () => ({ status: "distribuido" })) };
@@ -171,6 +171,11 @@ describe("2ª chamada (01/11)", () => {
     expect((nao.s as any).removerPorNao).toHaveBeenCalled();
     expect(nao.fila.distribuirLeadManual).not.toHaveBeenCalled();
     expect(await mk("quem é?").r).toBe("ia");
+    // Planilha → SWAT: SIM vai pra Fila SWAT.
+    const swat = mk("quero sim", true);
+    expect(await swat.r).toBe(true);
+    expect(swat.fila.distribuirLeadManual).toHaveBeenCalledWith("L1", true, false);
+    expect(swat.upd[0]).toEqual(expect.objectContaining({ viaSdr: false, viaSwat: false }));
   });
 });
 
