@@ -37,7 +37,8 @@ export class RelatorioGerentesService {
   /** Gerentes com time de corretores + o time de cada um (só os descendentes dele). */
   async gerentes() {
     const todos = await this.users.find();
-    const ativos = todos.filter((u) => u.active !== false && !u.empresaId);
+    // Usuário de teste ("Teste ger vendas", "teste corretor"...) não entra (Rodrigo 30/11).
+    const ativos = todos.filter((u) => u.active !== false && !u.empresaId && !/teste/i.test(`${u.name} ${u.email}`));
     return ativos
       .filter((u) => ROLES_GERENTE.includes(u.role))
       .map((g) => {
