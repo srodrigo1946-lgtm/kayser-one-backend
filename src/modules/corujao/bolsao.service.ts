@@ -97,7 +97,7 @@ export class BolsaoService {
       .map(([st, h]) => `WHEN '${st}' THEN ${Number(h)}`)
       .join(" ");
     const rows: { id: string }[] = await this.leadsRepo.query(
-      `UPDATE leads SET bolsao = true, "bolsaoEm" = now(), swat = false
+      `UPDATE leads SET bolsao = true, "bolsaoEm" = now(), swat = false, "bolsaoDeId" = "responsavelId"::text
         WHERE swat = true AND bolsao = false AND status::text = ANY($1)
           AND COALESCE("etapaDesde", "createdAt") <= now() - (CASE status::text ${casos} END) * interval '1 hour'
       RETURNING id`,
@@ -108,7 +108,7 @@ export class BolsaoService {
     // (SLA_ANUNCIO_DESDE — histórico antigo não despenca). Pegou do Bolsão e parou de novo →
     // volta (24/11: o relógio vale sempre; ao pegar, etapaDesde recomeça).
     const rowsNormal: { id: string }[] = await this.leadsRepo.query(
-      `UPDATE leads l SET bolsao = true, "bolsaoEm" = now()
+      `UPDATE leads l SET bolsao = true, "bolsaoEm" = now(), "bolsaoDeId" = l."responsavelId"::text
          FROM (SELECT x.id, (SELECT MAX(a."assignedAt") FROM lead_queue_assignments a
                               WHERE a."leadId" = x.id::text AND a.swat = false AND a."assignedAt" >= $2) AS chegou
                  FROM leads x

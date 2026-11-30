@@ -59,6 +59,16 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`ALTER TABLE lead_queue_settings ADD COLUMN IF NOT EXISTS "whatsappCaiuEm" timestamp DEFAULT '2026-11-06 10:00:00'`);
         await this.dataSource.query(`ALTER TABLE lead_queue_settings ALTER COLUMN "whatsappCaiuEm" DROP DEFAULT`);
       }],
+      // Bolsão (30/11): de qual corretor o lead saiu (relatório dos gerentes: "perdeu pra automação").
+      // Antigos: no Bolsão = dono atual; já pego = último corretor da fila antes de cair.
+      ["bolsaoDeId", async () => {
+        await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "bolsaoDeId" varchar`);
+        await this.dataSource.query(
+          `UPDATE leads l SET "bolsaoDeId" = CASE WHEN l.bolsao THEN l."responsavelId"::text ELSE
+              (SELECT a."assignedToId" FROM lead_queue_assignments a WHERE a."leadId" = l.id::text AND a."assignedAt" <= l."bolsaoEm" ORDER BY a."assignedAt" DESC LIMIT 1) END
+            WHERE l."bolsaoEm" IS NOT NULL AND l."bolsaoDeId" IS NULL`
+        );
+      }],
       // Anúncio (29/11): ctwaPayload em bytes ({"0":65,...}) virou "campanha" gigante → limpa (o cartão usa o empreendimento).
       ["campanhaBytes", async () => {
         await this.dataSource.query(`UPDATE leads SET campanha = NULL WHERE campanha LIKE '{"0":%'`);

@@ -69,14 +69,15 @@ export class RelatorioGerentesService {
          ${q(`SELECT count(*) FROM leads l WHERE l."perdaCorretorId"::text = u.id::text AND l."perdaEm" >= $1 AND l."perdaEm" < $2`)} AS "semInteresse",
          ${q(`SELECT count(DISTINCT c.data) FROM plantao_checkins c WHERE c."userId"::text = u.id::text AND c.data >= $3 AND c.data <= $4`)} AS plantoes,
          ${q(`SELECT count(*) FROM leads l WHERE l."responsavelId"::text = u.id::text AND l.status::text = 'novo_lead' AND l."lastContactAt" IS NULL`)} AS parados,
-         ${q(`SELECT count(*) FROM lead_history h WHERE h."userId"::text = u.id::text AND h.description LIKE 'Bolsão: pego por%' AND h."createdAt" >= $1 AND h."createdAt" < $2`)} AS bolsao
+         ${q(`SELECT count(*) FROM lead_history h WHERE h."userId"::text = u.id::text AND h.description LIKE 'Bolsão: pego por%' AND h."createdAt" >= $1 AND h."createdAt" < $2`)} AS bolsao,
+         ${q(`SELECT count(*) FROM leads l WHERE l."bolsaoDeId" = u.id::text AND l."bolsaoEm" >= $1 AND l."bolsaoEm" < $2`)} AS "bolsaoPerdeu"
        FROM users u WHERE u.id::text = ANY($5)`,
       [de, ate, ini, fim, corretores.map((c) => c.id)]
     );
     return rows.map((r) => ({
       nome: String(r.name || "").trim(),
       novos: r.novos, fila: r.fila, atendidos: r.atendidos, estourou: r.estourou, agendamentos: r.agendamentos, visitas: r.visitas,
-      vendas: r.vendas, semInteresse: r.semInteresse, plantoes: r.plantoes, parados: r.parados, bolsao: r.bolsao,
+      vendas: r.vendas, semInteresse: r.semInteresse, plantoes: r.plantoes, parados: r.parados, bolsao: r.bolsao, bolsaoPerdeu: r.bolsaoPerdeu,
       removidosSemZap: comLimpeza ? LIMPEZA_2911.porCorretor[String(r.name || "").trim().toLowerCase()] || 0 : 0,
     }));
   }
@@ -85,12 +86,44 @@ export class RelatorioGerentesService {
     const g = (await this.gerentes()).find((x) => x.id === gerenteId);
     if (!g) return null;
     const comLimpeza = semana.ini === LIMPEZA_2911.inicioSemana;
+    const ids = g.corretores.map((c) => c.id);
+    const de = new Date(`${semana.ini}T00:00:00-03:00`);
+    const ate = new Date(new Date(`${semana.fim}T00:00:00-03:00`).getTime() + 86400000);
+    // Só números (Rodrigo 30/11): nenhum nome/telefone de cliente sai no relatório.
+    const semInteresse: { motivo: string; n: number }[] = await this.users.query(
+      `SELECT COALESCE(NULLIF(trim(l."perdaMotivo"), ''), 'Sem motivo informado') AS motivo, count(*)::int AS n
+         FROM leads l
+        WHERE l."perdaCorretorId"::text = ANY($1) AND l."perdaEm" >= $2 AND l."perdaEm" < $3
+        GROUP BY 1`,
+      [ids, de, ate]
+    );
+    // Funil e membros do MÊS da semana (mesma conta da tela Time: leads pagos criados no mês).
+    const mesIni = new Date(`${semana.fim.slice(0, 7)}-01T00:00:00-03:00`);
+    const [a, m] = semana.fim.split("-").map(Number);
+    const mesFim = new Date(`${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01T00:00:00-03:00`);
+    const doMes: any[] = await this.users.query(
+      `SELECT l."responsavelId"::text AS uid, l.status::text AS status, count(*)::int AS n FROM leads l
+        WHERE l."responsavelId"::text = ANY($1) AND l."createdAt" >= $2 AND l."createdAt" < $3 AND l.source::text IN ('anuncio','formulario_meta')
+        GROUP BY 1, 2`,
+      [ids, mesIni, mesFim]
+    );
+    const funil = new Map<string, number>();
+    for (const r of doMes) funil.set(r.status, (funil.get(r.status) || 0) + r.n);
     const dados: DadosTime = {
       gerente: g.nome,
       inicio: br(semana.ini),
       fim: br(semana.fim),
       corretores: await this.linhas(g.corretores, semana.ini, semana.fim, comLimpeza),
       ...(comLimpeza ? { limpezaTotalEmpresa: LIMPEZA_2911.total } : {}),
+      semInteresseMotivos: semInteresse.map((r) => ({ motivo: String(r.motivo).trim(), n: Number(r.n) || 0 })),
+      mesNome: new Date(`${semana.fim}T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }),
+      funil: [...funil.entries()].map(([status, count]) => ({ status, count })),
+      membros: g.corretores
+        .map((c) => {
+          const rs = doMes.filter((r) => r.uid === c.id);
+          return { nome: c.name.trim(), leads: rs.reduce((s, r) => s + r.n, 0), vendas: rs.filter((r) => r.status === "venda_ganha").reduce((s, r) => s + r.n, 0) };
+        })
+        .sort((x, y) => y.leads - x.leads || x.nome.localeCompare(y.nome)),
     };
     return { gerente: { id: g.id, nome: g.nome, email: g.email }, dados };
   }

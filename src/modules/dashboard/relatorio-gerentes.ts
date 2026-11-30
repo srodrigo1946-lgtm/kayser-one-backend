@@ -11,7 +11,8 @@ export function montarPlanilhaTime(d: DadosTime): Buffer {
     Pontos: pontos(c),
     "Leads da fila": c.fila,
     "Atendidos no prazo": c.atendidos,
-    "Passaram por tempo": c.estourou,
+    "Perdeu pela fila (15 min)": c.estourou,
+    "Perdeu pro Bolsão (SLA)": c.bolsaoPerdeu,
     "Leads novos": c.novos,
     Agendamentos: c.agendamentos,
     "Visitas realizadas": c.visitas,
@@ -25,7 +26,7 @@ export function montarPlanilhaTime(d: DadosTime): Buffer {
   const t = totaisDoTime(cs);
   linhas.push({
     "Posição": "" as any, Corretor: "TOTAL DO TIME", Pontos: cs.reduce((a, c) => a + pontos(c), 0), "Leads da fila": t.fila, "Atendidos no prazo": t.atendidos,
-    "Passaram por tempo": t.estourou, "Leads novos": t.novos, Agendamentos: t.agendamentos, "Visitas realizadas": t.visitas, Vendas: t.vendas,
+    "Perdeu pela fila (15 min)": t.estourou, "Perdeu pro Bolsão (SLA)": t.bolsaoPerdeu, "Leads novos": t.novos, Agendamentos: t.agendamentos, "Visitas realizadas": t.visitas, Vendas: t.vendas,
     "Sem interesse": t.semInteresse, "Dias de plantão": t.plantoes, "Parados em Novo Lead (hoje)": t.parados, "Pegou do Bolsão": t.bolsao,
     ...(d.limpezaTotalEmpresa != null ? { "Removidos sem WhatsApp (29/11)": t.removidosSemZap } : {}),
   });
@@ -33,6 +34,27 @@ export function montarPlanilhaTime(d: DadosTime): Buffer {
   ws["!cols"] = [{ wch: 8 }, { wch: 34 }, ...Object.keys(linhas[0] || {}).slice(2).map(() => ({ wch: 14 }))];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Ranking do time");
+  // Só números: por motivo (por corretor já está no Ranking). Sem nome/telefone de cliente.
+  const si = XLSX.utils.json_to_sheet(
+    [...(d.semInteresseMotivos ?? [])].sort((a, b) => b.n - a.n).map((m) => ({ Motivo: m.motivo, Quantidade: m.n })),
+    { header: ["Motivo", "Quantidade"] }
+  );
+  si["!cols"] = [{ wch: 60 }, { wch: 12 }];
+  XLSX.utils.book_append_sheet(wb, si, "Sem interesse");
+  if (d.funil) {
+    const tf = d.funil.reduce((a, x) => a + x.count, 0);
+    const fs = XLSX.utils.json_to_sheet(
+      Object.keys(ETAPA).map((st) => {
+        const q = d.funil!.find((x) => x.status === st)?.count || 0;
+        return { Etapa: nomeEtapa(st), Leads: q, "%": tf ? Math.round((q / tf) * 100) : 0 };
+      })
+    );
+    fs["!cols"] = [{ wch: 24 }, { wch: 10 }, { wch: 8 }];
+    XLSX.utils.book_append_sheet(wb, fs, `Funil ${d.mesNome ?? ""}`.slice(0, 31));
+    const ms = XLSX.utils.json_to_sheet((d.membros ?? []).map((m) => ({ Corretor: m.nome, Leads: m.leads, Vendas: m.vendas })));
+    ms["!cols"] = [{ wch: 34 }, { wch: 10 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, ms, "Membros do time");
+  }
   const info = XLSX.utils.aoa_to_sheet([
     ["Relatório semanal do time"],
     ["Equipe", d.gerente],
@@ -40,7 +62,8 @@ export function montarPlanilhaTime(d: DadosTime): Buffer {
     [],
     ["Pontos", "venda 100 · visita 20 · agendamento 10 · atendimento no prazo 2 · lead novo 1"],
     ["Leads da fila", "leads de anúncio que o corretor recebeu pelo plantão na semana"],
-    ["Passaram por tempo", "não tirou de Novo Lead em 15 min e o lead foi pro próximo"],
+    ["Perdeu pela fila", "não tirou de Novo Lead em 15 min e o lead foi pro próximo do plantão"],
+    ["Perdeu pro Bolsão", "o relógio da etapa zerou (Novo/1º contato 48h, atendimento 72h, agendamento 7 dias...) e o lead foi pro Bolsão"],
     ["Parados em Novo Lead", "leads da carteira hoje em Novo Lead, sem contato"],
   ]);
   info["!cols"] = [{ wch: 22 }, { wch: 80 }];
@@ -65,6 +88,7 @@ export interface LinhaCorretor {
   plantoes: number; // dias com check-in no plantão
   parados: number; // hoje em Novo Lead sem contato
   bolsao: number; // pegou do Bolsão
+  bolsaoPerdeu: number; // perdeu pro Bolsão (relógio da etapa zerou — SLA)
   removidosSemZap: number; // limpeza 29/11
 }
 
@@ -74,7 +98,20 @@ export interface DadosTime {
   fim: string;
   corretores: LinhaCorretor[];
   limpezaTotalEmpresa?: number; // só na semana da limpeza
+  /** "Sem interesse" da semana por motivo — SÓ números, sem nome/telefone de cliente (Rodrigo 30/11). */
+  semInteresseMotivos?: { motivo: string; n: number }[];
+  /** Funil do time no mês (mesma conta da tela Time: leads pagos criados no mês, por etapa). */
+  mesNome?: string;
+  funil?: { status: string; count: number }[];
+  membros?: { nome: string; leads: number; vendas: number }[];
 }
+
+const ETAPA: Record<string, string> = {
+  novo_lead: "Novo Lead", primeiro_contato: "Primeiro Contato", em_atendimento: "Em Atendimento", agendamento: "Agendamento",
+  visita_agendada: "Visita Agendada", visita_realizada: "Visita Realizada", documentacao: "Documentação", subida_pasta: "Subida de Pasta",
+  aprovacao: "Aprovação", reprovacao: "Reprovação", venda_ganha: "Venda Ganha", venda_perdida: "Cliente sem interesse", arquivo_dos_times: "Arquivo dos Times",
+};
+export const nomeEtapa = (s: string) => ETAPA[s] || s;
 
 const W = 960;
 const H = 540;
@@ -101,7 +138,7 @@ export function totaisDoTime(cs: LinhaCorretor[]) {
   return {
     novos: s("novos"), fila: s("fila"), atendidos: s("atendidos"), estourou: s("estourou"), agendamentos: s("agendamentos"),
     visitas: s("visitas"), vendas: s("vendas"), semInteresse: s("semInteresse"), plantoes: s("plantoes"), parados: s("parados"),
-    bolsao: s("bolsao"), removidosSemZap: s("removidosSemZap"),
+    bolsao: s("bolsao"), bolsaoPerdeu: s("bolsaoPerdeu"), removidosSemZap: s("removidosSemZap"),
   };
 }
 
@@ -116,6 +153,8 @@ export function leituraDoTime(cs: LinhaCorretor[]): { destaques: string[]; atenc
   if (t.fila) destaques.push(`${t.atendidos} de ${t.fila} leads da fila atendidos no prazo (${Math.round((t.atendidos / t.fila) * 100)}%).`);
   const estouraram = cs.filter((c) => c.estourou > 0).sort((a, b) => b.estourou - a.estourou);
   if (estouraram.length) atencao.push(`Leads que passaram pro próximo por tempo (15 min): ${estouraram.slice(0, 4).map((c) => `${c.nome} (${c.estourou})`).join(", ")}.`);
+  const perdeuBolsao = cs.filter((c) => c.bolsaoPerdeu > 0).sort((a, b) => b.bolsaoPerdeu - a.bolsaoPerdeu);
+  if (perdeuBolsao.length) atencao.push(`Leads que caíram no Bolsão (relógio da etapa zerou): ${perdeuBolsao.slice(0, 4).map((c) => `${c.nome} (${c.bolsaoPerdeu})`).join(", ")}.`);
   const parados = cs.filter((c) => c.parados >= 5).sort((a, b) => b.parados - a.parados);
   if (parados.length) atencao.push(`Leads parados em Novo Lead sem contato: ${parados.slice(0, 4).map((c) => `${c.nome} (${c.parados})`).join(", ")}.`);
   const semPlantao = cs.filter((c) => c.plantoes === 0);
@@ -184,7 +223,9 @@ export async function montarRelatorioTime(d: DadosTime): Promise<Uint8Array> {
   const POR_PAG = 11;
   const pagsTabela = Math.max(1, Math.ceil(cs.length / POR_PAG));
   const temLimpeza = d.limpezaTotalEmpresa != null;
-  const TOTAL = 4 + pagsTabela + (temLimpeza ? 1 : 0);
+  const pagsSI = 1;
+  const temFunil = !!d.funil;
+  const TOTAL = 5 + pagsTabela + pagsSI + (temFunil ? 2 : 0) + (temLimpeza ? 1 : 0);
   let n = 1;
 
   // 1. Capa
@@ -256,7 +297,7 @@ export async function montarRelatorioTime(d: DadosTime): Promise<Uint8Array> {
 
   // 4..N. Tabela por corretor (ranking)
   const cols: [string, keyof LinhaCorretor | "pos", number][] = [
-    ["#", "pos", 40], ["Corretor", "nome", 250], ["Fila", "fila", 50], ["Atend.", "atendidos", 55], ["Passou", "estourou", 55],
+    ["#", "pos", 40], ["Corretor", "nome", 200], ["Fila", "fila", 50], ["Atend.", "atendidos", 55], ["Perd. fila", "estourou", 62], ["Perd. Bolsão", "bolsaoPerdeu", 80],
     ["Novos", "novos", 52], ["Agend.", "agendamentos", 55], ["Visitas", "visitas", 55], ["Vendas", "vendas", 55],
     ["S/ int.", "semInteresse", 52], ["Plantão", "plantoes", 58], ["Parados", "parados", 62],
   ];
@@ -276,13 +317,101 @@ export async function montarRelatorioTime(d: DadosTime): Promise<Uint8Array> {
       if (i % 2 === 0) s.ret(40, y - 20, W - 80, 30, C.painel);
       let xx = 48;
       for (const [, k, w] of cols) {
-        const v = k === "pos" ? `${pos}º` : k === "nome" ? limpar(c.nome).slice(0, 34) : String(c[k]);
-        const cor = k === "vendas" && c.vendas ? C.verde : k === "estourou" && c.estourou ? C.ambar : k === "parados" && c.parados >= 5 ? C.vermelho : pos === 1 && k === "pos" ? C.ouro : C.texto;
+        const v = k === "pos" ? `${pos}º` : k === "nome" ? limpar(c.nome).slice(0, 26) : String(c[k]);
+        const cor = k === "vendas" && c.vendas ? C.verde : k === "estourou" && c.estourou ? C.ambar : k === "bolsaoPerdeu" && c.bolsaoPerdeu ? C.vermelho : k === "parados" && c.parados >= 5 ? C.vermelho : pos === 1 && k === "pos" ? C.ouro : C.texto;
         s.txt(v, xx, y, 12, cor, k === "pos" || k === "nome");
         xx += w;
       }
     });
     if (!cs.length) s.txt("Nenhum corretor no time.", 48, 170, 14, C.cinza);
+  }
+
+  // Perdidos pela automação (SLA): fila 15 min + Bolsão
+  {
+    const s = nova();
+    s.cabecalho("Leads perdidos pela automação (SLA)", "Quando o corretor não age no prazo, o Kayser tira o lead dele automaticamente", d, ++n, TOTAL);
+    const caixas: [string, number, string, ReturnType<typeof rgb>][] = [
+      ["Pela fila (15 min)", t.estourou, "não tirou de Novo Lead a tempo → foi pro próximo do plantão", C.ambar],
+      ["Pelo Bolsão", t.bolsaoPerdeu, "relógio da etapa zerou (48h / 72h / 7 dias...) → Bolsão", C.vermelho],
+      ["Total perdido", t.estourou + t.bolsaoPerdeu, "leads que saíram da mão do time na semana", C.ouroClaro],
+    ];
+    caixas.forEach(([rot, v, sub, cor], i) => {
+      const x = 48 + i * 295;
+      s.ret(x, 116, 280, 120);
+      s.ret(x, 116, 280, 3, cor);
+      s.txt(rot, x + 16, 144, 13, C.cinza);
+      s.txt(String(v), x + 16, 196, 40, cor, true);
+      s.par(sub, x + 16, 222, 250, 10, C.cinza, 2);
+    });
+    const perderam = cs.filter((c) => c.estourou + c.bolsaoPerdeu > 0).sort((a, b2) => b2.estourou + b2.bolsaoPerdeu - (a.estourou + a.bolsaoPerdeu));
+    s.txt("Por corretor", 48, 280, 14, C.ouro, true);
+    s.txt("Fila", 560, 280, 11, C.ouroClaro, true);
+    s.txt("Bolsão", 650, 280, 11, C.ouroClaro, true);
+    s.txt("Total", 750, 280, 11, C.ouroClaro, true);
+    perderam.slice(0, 7).forEach((c, i) => {
+      const y = 310 + i * 26;
+      if (i % 2 === 0) s.ret(40, y - 18, W - 80, 24, C.painel);
+      s.txt(limpar(c.nome).slice(0, 44), 48, y, 12, C.texto, true);
+      s.txt(String(c.estourou), 560, y, 12, c.estourou ? C.ambar : C.texto);
+      s.txt(String(c.bolsaoPerdeu), 650, y, 12, c.bolsaoPerdeu ? C.vermelho : C.texto);
+      s.txt(String(c.estourou + c.bolsaoPerdeu), 750, y, 12, C.ouroClaro, true);
+    });
+    if (!perderam.length) s.txt("Ninguém do time perdeu lead pela automação nesta semana.", 48, 316, 13, C.verde);
+    else if (perderam.length > 7) s.txt(`+ ${perderam.length - 7} corretor(es) — lista completa na planilha.`, 48, 500, 11, C.cinza);
+  }
+
+  // Clientes mandados pra "sem interesse" — só números (por corretor e por motivo)
+  {
+    const s = nova();
+    s.cabecalho(`Clientes enviados para "sem interesse": ${t.semInteresse}`, "Marcados pelos corretores do time na semana · só quantidades", d, ++n, TOTAL);
+    const porCorretor = cs.filter((c) => c.semInteresse > 0).sort((a, b2) => b2.semInteresse - a.semInteresse);
+    const motivos = [...(d.semInteresseMotivos ?? [])].sort((a, b2) => b2.n - a.n);
+    s.txt("Por corretor", 48, 130, 14, C.ouro, true);
+    porCorretor.slice(0, 12).forEach((c, i) => {
+      const y = 160 + i * 26;
+      if (i % 2 === 0) s.ret(40, y - 18, 410, 24, C.painel);
+      s.txt(limpar(c.nome).slice(0, 36), 48, y, 12, C.texto);
+      s.dir(String(c.semInteresse), 440, y, 12, C.ouroClaro, true);
+    });
+    s.txt("Por motivo", 500, 130, 14, C.ouro, true);
+    motivos.slice(0, 12).forEach((m, i) => {
+      const y = 160 + i * 26;
+      if (i % 2 === 0) s.ret(492, y - 18, 428, 24, C.painel);
+      s.txt(limpar(m.motivo).slice(0, 52), 500, y, 12, C.texto);
+      s.dir(String(m.n), 910, y, 12, C.ouroClaro, true);
+    });
+    if (!t.semInteresse) s.txt("Nenhum cliente marcado como sem interesse nesta semana.", 48, 160, 14, C.verde);
+  }
+
+  // Funil do time + membros (igual à tela Time)
+  if (temFunil) {
+    const f = d.funil!;
+    const totalF = f.reduce((a, x) => a + x.count, 0);
+    const s = nova();
+    s.cabecalho(`Funil por etapa — ${d.mesNome}`, `Onde estão os ${totalF} leads de anúncio do time no mês · % sobre o total`, d, ++n, TOTAL);
+    const ordem = Object.keys(ETAPA);
+    const linhasF = ordem.map((st) => ({ st, n: f.find((x) => x.status === st)?.count || 0 }));
+    const cores = [hex("#3b82f6"), hex("#8b5cf6"), hex("#3b82f6"), hex("#10b981"), hex("#14b8a6"), hex("#84cc16"), C.cinza, C.ouro, C.ouroClaro, C.ambar, C.verde, C.vermelho, C.cinza];
+    linhasF.forEach(({ st, n: q }, i) => {
+      const y = 128 + i * 29;
+      s.txt(nomeEtapa(st), 48, y, 12, C.texto);
+      s.ret(250, y - 10, 560, 10, C.painel);
+      if (q && totalF) s.ret(250, y - 10, Math.max(4, (560 * q) / totalF), 10, cores[i % cores.length]);
+      s.dir(`${q} · ${totalF ? Math.round((q / totalF) * 100) : 0}%`, W - 48, y, 12, q ? C.texto : C.cinza);
+    });
+
+    const m = d.membros ?? [];
+    const s2 = nova();
+    s2.cabecalho("Membros do time", `Leads de anúncio e vendas de ${d.mesNome}, por corretor`, d, ++n, TOTAL);
+    m.slice(0, 26).forEach((x, i) => {
+      const col = i < 13 ? 0 : 1;
+      const y = 128 + (i % 13) * 28;
+      const x0 = 48 + col * 445;
+      if (i % 2 === 0) s2.ret(x0 - 8, y - 18, 430, 25, C.painel);
+      s2.txt(limpar(x.nome).slice(0, 34), x0, y, 12, C.texto, true);
+      s2.dir(`${x.leads} leads · ${x.vendas} vendas`, x0 + 412, y, 11, x.vendas ? C.verde : C.cinza);
+    });
+    if (m.length > 26) s2.txt(`+ ${m.length - 26} corretor(es) na planilha.`, 48, 500, 11, C.cinza);
   }
 
   // Limpeza da base (só na semana em que aconteceu)
