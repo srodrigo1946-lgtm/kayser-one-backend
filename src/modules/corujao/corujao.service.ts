@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
-import { In, Not, Repository } from "typeorm";
+import { In, IsNull, Not, Repository } from "typeorm";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { Lead, LeadStatus } from "../leads/lead.entity";
 import { Conversation } from "../conversations/conversation.entity";
@@ -113,7 +113,13 @@ export class CorujaoService {
     const where = await this.eligibleWhere(s, false);
     if (!where.length) return [];
     const n = qtd > 0 ? Math.min(500, Math.floor(qtd)) : 500;
-    return (await this.leadsRepo.find({ where, order: { updatedAt: "ASC" }, take: n, select: ["id"] as any })).map((l) => l.id);
+    // Só planilha do DIRETOR (Rodrigo 30/11): lead com o Diretor ou sem dono; planilha dos gerentes não entra.
+    const did = await this.diretorId();
+    const doDiretor = where.flatMap((w: any) => [
+      ...(did ? [{ ...w, responsavelId: did }] : []),
+      { ...w, responsavelId: IsNull() },
+    ]);
+    return (await this.leadsRepo.find({ where: doDiretor, order: { updatedAt: "ASC" }, take: n, select: ["id"] as any })).map((l) => l.id);
   }
 
   /** Diretor tira do pool os leads liberados (voltam pra fila; corretor deixa de ver). */
