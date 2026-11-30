@@ -10,11 +10,14 @@ class UpdateQueueDto {
   @IsOptional() @IsInt() @Min(1) slaMinutes?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) memberIds?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) swatMemberIds?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) sdrMemberIds?: string[];
 }
 
 class DistribuirDto {
   // true = fila SWAT (só os SWAT de plantão); vazio = fila normal.
   @IsOptional() @IsBoolean() swat?: boolean;
+  // true = fila SDR (só os SDR de plantão).
+  @IsOptional() @IsBoolean() sdr?: boolean;
 }
 
 class AgendarDto {
@@ -78,7 +81,14 @@ export class LeadQueueController {
   @UseGuards(DiretorGuard)
   @ApiOperation({ summary: "Joga um lead manual no rodízio de plantão — fila normal ou SWAT (somente Diretor)" })
   distribuir(@Param("leadId") leadId: string, @Body() dto: DistribuirDto) {
-    return this.queue.distribuirLeadManual(leadId, dto?.swat === true);
+    return this.queue.distribuirLeadManual(leadId, dto?.swat === true, dto?.sdr === true);
+  }
+
+  @Post("planilha/:importId/sdr")
+  @UseGuards(DiretorGuard)
+  @ApiOperation({ summary: "Manda a planilha (leads ainda com o Diretor, em Novo Lead) pra Fila SDR (somente Diretor)" })
+  planilhaSdr(@Param("importId") importId: string) {
+    return this.queue.planilhaParaSdr(importId);
   }
 
   @Post("agendar/:leadId")

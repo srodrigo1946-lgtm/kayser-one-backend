@@ -39,4 +39,8 @@ export class LeadQueueAssignment {
   // Lead da fila SWAT (gira só entre os SWAT de plantão, prazo de 15 min).
   @Column({ default: false })
   swat: boolean;
+
+  // Lead da fila SDR (gira só entre os SDR de plantão, prazo de 15 min).
+  @Column({ default: false })
+  sdr: boolean;
 }

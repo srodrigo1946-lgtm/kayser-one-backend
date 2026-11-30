@@ -39,6 +39,16 @@ export class LeadQueueSettings {
   @Column({ type: "varchar", nullable: true })
   swatProximoId: string | null;
 
+  // Fila SDR (Rodrigo 30/11): formulário Meta + planilha do Diretor. Igual à SWAT (Diretor escolhe, check-in, 15 min).
+  @Column({ type: "simple-array", nullable: true })
+  sdrMemberIds: string[];
+
+  @Column({ type: "int", default: 0 })
+  sdrPointer: number;
+
+  @Column({ type: "varchar", nullable: true })
+  sdrProximoId: string | null;
+
   @UpdateDateColumn()
   updatedAt: Date;
 }

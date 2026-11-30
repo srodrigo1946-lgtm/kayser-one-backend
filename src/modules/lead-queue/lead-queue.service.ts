@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, Inject, forwardRef, Optional } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, NotFoundException, Inject, forwardRef, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, LessThan, Like, MoreThan, Repository } from "typeorm";
 import { Cron, CronExpression } from "@nestjs/schedule";
@@ -42,6 +42,10 @@ export function indiceDoProximo(membros: string[], proximoId: string | null | un
   return (((pointer ?? 0) % n) + n) % n;
 }
 export const SWAT_MAX = 16;
+
+/** Filas com grupo próprio escolhido pelo Diretor: SWAT (11/11) e SDR (30/11). Mesmo check-in e prazo de 15 min. */
+export type Grupo = "swat" | "sdr";
+export const grupoDe = (a: { swat?: boolean | null; sdr?: boolean | null }): Grupo | null => (a.swat ? "swat" : a.sdr ? "sdr" : null);
 
 // Origem paga (anúncio / formulário Meta): o aviso na tela usa frase própria.
 const ANUNCIO = ["anuncio", "formulario_meta"];
@@ -213,20 +217,29 @@ export class LeadQueueService {
     return this.filtrarAtivos(ids);
   }
 
-  /** SWAT de plantão AGORA: atendentes do turno que estão na lista SWAT (até 16). */
-  private async swatDoTurno(s: LeadQueueSettings, now = new Date()): Promise<string[]> {
-    const lista = (s.swatMemberIds ?? []).filter(Boolean);
+  /** Grupo (SWAT ou SDR) de plantão AGORA: atendentes do turno que estão na lista do grupo. */
+  private async grupoDoTurno(s: LeadQueueSettings, g: Grupo, now = new Date()): Promise<string[]> {
+    const lista = ((g === "swat" ? s.swatMemberIds : s.sdrMemberIds) ?? []).filter(Boolean);
     if (!lista.length) return [];
     const doTurno = new Set(await this.atendentesDoTurno(now));
     return lista.filter((id) => doTurno.has(id));
   }
+  private swatDoTurno(s: LeadQueueSettings, now = new Date()) {
+    return this.grupoDoTurno(s, "swat", now);
+  }
 
-  /** Próximo do rodízio SWAT (ponteiro próprio, gravado na hora). */
-  private async proximoSwat(s: LeadQueueSettings, membros: string[]): Promise<string> {
-    const idx = indiceDoProximo(membros, s.swatProximoId, s.swatPointer);
-    s.swatPointer = (idx + 1) % membros.length;
-    s.swatProximoId = membros[s.swatPointer];
-    await this.settingsRepo.update(s.id, { swatPointer: s.swatPointer, swatProximoId: s.swatProximoId } as any);
+  /** Grava quem é o próximo do rodízio do grupo (ponteiro próprio de cada grupo). */
+  private async gravarPonteiroGrupo(s: LeadQueueSettings, g: Grupo, membros: string[], pos: number) {
+    const p = pos % membros.length;
+    const campos = g === "swat" ? { swatPointer: p, swatProximoId: membros[p] } : { sdrPointer: p, sdrProximoId: membros[p] };
+    Object.assign(s, campos);
+    await this.settingsRepo.update(s.id, campos as any);
+  }
+
+  /** Próximo do rodízio do grupo (ponteiro próprio, gravado na hora). */
+  private async proximoGrupo(s: LeadQueueSettings, g: Grupo, membros: string[]): Promise<string> {
+    const idx = g === "swat" ? indiceDoProximo(membros, s.swatProximoId, s.swatPointer) : indiceDoProximo(membros, s.sdrProximoId, s.sdrPointer);
+    await this.gravarPonteiroGrupo(s, g, membros, idx + 1);
     return membros[idx];
   }
 
@@ -306,7 +319,7 @@ export class LeadQueueService {
     return s;
   }
 
-  async updateSettings(dto: { enabled?: boolean; slaMinutes?: number; memberIds?: string[]; swatMemberIds?: string[] }) {
+  async updateSettings(dto: { enabled?: boolean; slaMinutes?: number; memberIds?: string[]; swatMemberIds?: string[]; sdrMemberIds?: string[] }) {
     const s = await this.getSettings();
     if (dto.enabled !== undefined) s.enabled = dto.enabled;
     if (dto.slaMinutes !== undefined) s.slaMinutes = Math.max(1, dto.slaMinutes);
@@ -319,6 +332,11 @@ export class LeadQueueService {
       const unicos = [...new Set(dto.swatMemberIds.filter(Boolean))];
       s.swatMemberIds = (await this.filtrarAtivos(unicos)).slice(0, SWAT_MAX);
       s.swatPointer = 0;
+    }
+    if (dto.sdrMemberIds !== undefined) {
+      const unicos = [...new Set(dto.sdrMemberIds.filter(Boolean))];
+      s.sdrMemberIds = (await this.filtrarAtivos(unicos)).slice(0, SWAT_MAX);
+      s.sdrPointer = 0;
     }
     return this.settingsRepo.save(s);
   }
@@ -333,6 +351,8 @@ export class LeadQueueService {
     leadId?: string;
     // Lead SWAT: só gira entre os SWAT de plantão; sem nenhum, espera um SWAT (não vai pra fila normal).
     swat?: boolean;
+    // Lead SDR (formulário Meta): igual SWAT, entre os SDR. Sem nenhum SDR cadastrado → fila normal.
+    sdr?: boolean;
   }): Promise<LeadQueueAssignment | null> {
     const s = await this.getSettings();
     if (!s.enabled) return null;
@@ -347,22 +367,25 @@ export class LeadQueueService {
     });
     if (aberta) return aberta;
 
-    if (input.swat) {
-      // Marca o lead: vai pro Kanban SWAT.
-      if (input.leadId) await this.leadsRepo.update(input.leadId, { swat: true } as any);
-      const swat = await this.swatDoTurno(s);
-      if (swat.length === 0) {
-        this.logger.log(`Lead SWAT ${input.conversationId} sem SWAT de plantão → aguardando.`);
+    // SDR sem ninguém cadastrado → fila normal (nenhum lead fica parado).
+    const g: Grupo | null = input.swat ? "swat" : input.sdr && (s.sdrMemberIds ?? []).filter(Boolean).length ? "sdr" : null;
+    if (g) {
+      const flags = { swat: g === "swat", sdr: g === "sdr" };
+      // Marca o lead SWAT: vai pro Kanban SWAT.
+      if (g === "swat" && input.leadId) await this.leadsRepo.update(input.leadId, { swat: true } as any);
+      const grupo = await this.grupoDoTurno(s, g);
+      if (grupo.length === 0) {
+        this.logger.log(`Lead ${g.toUpperCase()} ${input.conversationId} sem ${g.toUpperCase()} de plantão → aguardando.`);
         return this.assignRepo.save(
-          this.assignRepo.create({ conversationId: input.conversationId, leadId: input.leadId, assignedToId: "", dueAt: new Date(), status: "aguardando", attempts: 0, swat: true })
+          this.assignRepo.create({ conversationId: input.conversationId, leadId: input.leadId, assignedToId: "", dueAt: new Date(), status: "aguardando", attempts: 0, ...flags })
         );
       }
-      const quem = await this.proximoSwat(s, swat);
+      const quem = await this.proximoGrupo(s, g, grupo);
       const salvo = await this.assignRepo.save(
-        this.assignRepo.create({ conversationId: input.conversationId, leadId: input.leadId, assignedToId: quem, dueAt: this.prazoSwat(), status: "pendente", attempts: 1, swat: true })
+        this.assignRepo.create({ conversationId: input.conversationId, leadId: input.leadId, assignedToId: quem, dueAt: this.prazoSwat(), status: "pendente", attempts: 1, ...flags })
       );
       await this.atribuir(input.conversationId, input.leadId, quem);
-      this.logger.log(`Lead SWAT ${input.conversationId} atribuído a ${quem}.`);
+      this.logger.log(`Lead ${g.toUpperCase()} ${input.conversationId} atribuído a ${quem}.`);
       return salvo;
     }
 
@@ -405,7 +428,8 @@ export class LeadQueueService {
    */
   async distribuirLeadManual(
     leadId: string,
-    swat = false
+    swat = false,
+    sdr = false
   ): Promise<{ status: "distribuido" | "aguardando" | "ja_na_fila" | "sem_telefone" | "fila_desligada"; assignedToId?: string }> {
     const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
     if (!lead) throw new NotFoundException("Lead não encontrado.");
@@ -431,12 +455,36 @@ export class LeadQueueService {
     // que tem gente de plantão) → refaz, em vez de devolver o "aguardando" antigo (Rodrigo 28/11).
     if (aberta) await this.assignRepo.update(aberta.id, { status: "expirado" } as any);
 
-    const a = await this.enqueueLead({ conversationId: conv.id, leadId: lead.id, swat });
+    const a = await this.enqueueLead({ conversationId: conv.id, leadId: lead.id, swat, sdr });
     if (!a) return { status: "fila_desligada" };
     return {
       status: a.status === "aguardando" ? "aguardando" : "distribuido",
       assignedToId: a.assignedToId || undefined,
     };
+  }
+
+  /**
+   * Planilha do Diretor → Fila SDR (Rodrigo 30/11): cada lead da planilha que ainda está com o
+   * Diretor (ou sem dono) e em Novo Lead entra na fila SDR — 15 min pra tirar de Novo Lead, senão
+   * passa pro próximo SDR. Roda em 2º plano (planilha grande); devolve quantos vão entrar.
+   */
+  async planilhaParaSdr(importId: string): Promise<{ naFila: number }> {
+    const s = await this.getSettings();
+    if (!(s.sdrMemberIds ?? []).filter(Boolean).length) throw new BadRequestException("Inclua pelo menos um corretor na Fila SDR antes.");
+    const ids: { id: string }[] = await this.leadsRepo.query(
+      `SELECT l.id FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        WHERE l."importLote" = $1 AND l.status::text = 'novo_lead' AND (l."responsavelId" IS NULL OR u.role = 'diretor')`,
+      [importId]
+    );
+    (async () => {
+      let n = 0;
+      for (const { id } of ids) {
+        const r = await this.distribuirLeadManual(id, false, true).catch(() => null);
+        if (r && (r.status === "distribuido" || r.status === "aguardando")) n++;
+      }
+      this.logger.log(`Planilha ${importId} → Fila SDR: ${n}/${ids.length} lead(s).`);
+    })();
+    return { naFila: ids.length };
   }
 
   /**
@@ -508,7 +556,7 @@ export class LeadQueueService {
     if (!s.enabled) return 0;
     const membros = await this.atendentesDoTurno();
     if (membros.length === 0) return 0;
-    const swat = await this.swatDoTurno(s);
+    const grupos: Record<Grupo, string[]> = { swat: await this.grupoDoTurno(s, "swat"), sdr: await this.grupoDoTurno(s, "sdr") };
 
     const espera = await this.assignRepo.find({
       where: { status: "aguardando" },
@@ -517,15 +565,17 @@ export class LeadQueueService {
     const agora = Date.now();
     let count = 0;
     for (const a of espera) {
-      // Lead SWAT só sai pra SWAT de plantão; sem nenhum, continua esperando.
-      if (a.swat) {
+      // Lead SWAT/SDR só sai pro próprio grupo de plantão; sem nenhum, continua esperando.
+      const g = grupoDe(a);
+      if (g) {
+        const swat = grupos[g];
         if (!swat.length) continue;
         if (await this.assignmentMorto(a)) {
           a.status = "atendido";
           await this.assignRepo.save(a);
           continue;
         }
-        const quem = await this.proximoSwat(s, swat);
+        const quem = await this.proximoGrupo(s, g, swat);
         Object.assign(a, { status: "pendente", assignedToId: quem, attempts: 1, dueAt: this.prazoSwat() });
         await this.assignRepo.save(a);
         await this.atribuir(a.conversationId, a.leadId, quem);
@@ -678,11 +728,12 @@ export class LeadQueueService {
     const s = await this.getSettings();
     if (!s.enabled) return 0;
     const membrosNormais = await this.atendentesDoTurno();
-    const swatAgora = await this.swatDoTurno(s);
+    const grupos: Record<Grupo, string[]> = { swat: await this.grupoDoTurno(s, "swat"), sdr: await this.grupoDoTurno(s, "sdr") };
     let count = 0;
     for (const a of expired) {
-      // SWAT gira só entre os SWAT de plantão (prazo de 15 min); a fila normal, entre todos.
-      const membros = a.swat ? swatAgora : membrosNormais;
+      // SWAT/SDR gira só entre o próprio grupo de plantão (prazo de 15 min); a fila normal, entre todos.
+      const g = grupoDe(a);
+      const membros = g ? grupos[g] : membrosNormais;
       // Conversa pessoal ("não é lead") ou lead excluído → encerra, NÃO reenvia
       // mensagem nem reatribui (era isso que virava spam de 15 em 15 min).
       if (await this.assignmentMorto(a)) {
@@ -717,20 +768,18 @@ export class LeadQueueService {
         conversationId: a.conversationId,
         leadId: a.leadId,
         assignedToId: nextUser,
-        dueAt: a.swat ? this.prazoSwat() : this.prazo(s),
+        dueAt: g ? this.prazoSwat() : this.prazo(s),
         status: "pendente",
         attempts: a.attempts + 1,
         swat: a.swat,
+        sdr: a.sdr,
       });
       await this.assignRepo.save(next);
       await this.atribuir(a.conversationId, a.leadId, nextUser);
       // O lead repassado CONTA como a vez dele: o "Próximo" anda pro seguinte
       // (senão o mesmo corretor recebia o repassado E o próximo lead novo).
-      if (a.swat) {
-        s.swatPointer = (membros.indexOf(nextUser) + 1) % membros.length;
-        s.swatProximoId = membros[s.swatPointer];
-        await this.settingsRepo.update(s.id, { swatPointer: s.swatPointer, swatProximoId: s.swatProximoId } as any);
-      } else await this.avancarDepoisDe(nextUser, membros);
+      if (g) await this.gravarPonteiroGrupo(s, g, membros, membros.indexOf(nextUser) + 1);
+      else await this.avancarDepoisDe(nextUser, membros);
       // Passou pro próximo: o cliente NÃO recebe aviso de troca (Rodrigo 07/11 — via "Anita"
       // e logo depois "agora é o Diego"); o novo corretor se apresenta na conversa.
       count++;
@@ -749,7 +798,7 @@ export class LeadQueueService {
       .filter((r) => !!r.leadId)
       .map((r) => {
         const l = leads.find((x) => x.id === r.leadId);
-        return { id: r.id, leadId: r.leadId, nome: l?.name ?? "Lead", empreendimento: l?.empreendimento ?? null, anuncio: ANUNCIO.includes(l?.source ?? ""), dueAt: r.dueAt as Date | null, transferido: false, swat: !!r.swat };
+        return { id: r.id, leadId: r.leadId, nome: l?.name ?? "Lead", empreendimento: l?.empreendimento ?? null, anuncio: ANUNCIO.includes(l?.source ?? ""), dueAt: r.dueAt as Date | null, transferido: false, swat: !!r.swat, sdr: !!r.sdr };
       });
     // Transferidos pra ele nas últimas 12 h (gestor mandou o lead).
     const transf = await this.leadsRepo.find({
@@ -815,7 +864,7 @@ export class LeadQueueService {
       if (l.status !== LeadStatus.NOVO_LEAD) await this.leadsRepo.update(l.id, { status: LeadStatus.NOVO_LEAD });
       // Fecha a atribuição antiga (corretor que não conseguiu falar) e entra de novo no rodízio.
       await this.assignRepo.update({ conversationId: conv.id, status: In(["pendente", "aguardando"]) } as any, { status: "expirado" } as any);
-      if (await this.enqueueLead({ conversationId: conv.id, leadId: l.id })) n++;
+      if (await this.enqueueLead({ conversationId: conv.id, leadId: l.id, swat: !!(l as any).swat, sdr: String(l.source) === "formulario_meta" })) n++;
     }
     return n;
   }
@@ -854,9 +903,10 @@ export class LeadQueueService {
     const aguardando = await this.assignRepo.count({ where: { status: "aguardando" } });
     // Fila normal e Fila SWAT contadas separadas (Rodrigo 22/11).
     return {
-      ...metricas(list.filter((a) => !a.swat)),
+      ...metricas(list.filter((a) => !a.swat && !a.sdr)),
       aguardando,
       swat: metricas(list.filter((a) => !!a.swat)),
+      sdr: metricas(list.filter((a) => !!a.sdr)),
     };
   }
 
@@ -872,6 +922,8 @@ export class LeadQueueService {
     aguardandoLeads: { nome: string; phone: string; agendadoPara?: Date }[];
     swat: { userId: string; nome: string; proximo: boolean }[];
     swatEsperando: number;
+    sdr: { userId: string; nome: string; proximo: boolean }[];
+    sdrEsperando: number;
   }> {
     const membros = await this.atendentesDoTurno(); // já na ordem do rodízio (escala)
     const s = await this.getSettings();
@@ -896,7 +948,8 @@ export class LeadQueueService {
     const aguardando = isDiretor ? espera.length : 0;
 
     const swatEsperando = isDiretor ? espera.filter((a) => a.swat).length : 0;
-    if (membros.length === 0) return { turnoAtivo: false, ordem: [], aguardando, aguardandoLeads, swat: [], swatEsperando };
+    const sdrEsperando = isDiretor ? espera.filter((a) => a.sdr).length : 0;
+    if (membros.length === 0) return { turnoAtivo: false, ordem: [], aguardando, aguardandoLeads, swat: [], swatEsperando, sdr: [], sdrEsperando };
 
     const users = await this.usersRepo.find({ where: { id: In(membros) } });
     const nomePorId = new Map(users.map((u) => [u.id, u.name]));
@@ -915,6 +968,10 @@ export class LeadQueueService {
     const swatIds = await this.swatDoTurno(s);
     const swatNext = swatIds.length ? indiceDoProximo(swatIds, s.swatProximoId, s.swatPointer) : -1;
     const swat = swatIds.map((id, i) => ({ userId: id, nome: nomePorId.get(id) ?? "—", proximo: i === swatNext }));
-    return { turnoAtivo: true, ordem, aguardando, aguardandoLeads, swat, swatEsperando };
+    // SDR de plantão agora, na ordem do rodízio SDR.
+    const sdrIds = await this.grupoDoTurno(s, "sdr");
+    const sdrNext = sdrIds.length ? indiceDoProximo(sdrIds, s.sdrProximoId, s.sdrPointer) : -1;
+    const sdr = sdrIds.map((id, i) => ({ userId: id, nome: nomePorId.get(id) ?? "—", proximo: i === sdrNext }));
+    return { turnoAtivo: true, ordem, aguardando, aguardandoLeads, swat, swatEsperando, sdr, sdrEsperando };
   }
 }

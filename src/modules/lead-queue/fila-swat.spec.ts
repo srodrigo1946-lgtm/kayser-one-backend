@@ -80,6 +80,28 @@ describe("Fila SWAT (11/11)", () => {
     expect(await m.svc.promoverSwat("L1")).toBe(false);
   });
 
+  it("SDR: lead SDR vai só pros SDR de plantão, 15 min, separado da SWAT", async () => {
+    const m = make({ ...base(), sdrMemberIds: ["S3"], sdrPointer: 0 }, [], ["A", "S1", "S3"]);
+    const a = await m.svc.enqueueLead({ conversationId: "c1", leadId: "L1", sdr: true });
+    expect(a).toMatchObject({ assignedToId: "S3", status: "pendente", sdr: true, swat: false });
+    expect(Math.round((new Date(a!.dueAt).getTime() - Date.now()) / 60_000)).toBe(SWAT_SLA_MIN);
+  });
+
+  it("SDR: prazo venceu gira só entre SDR; sem SDR de plantão espera", async () => {
+    const m = make({ ...base(), sdrMemberIds: ["S3", "B"], sdrPointer: 0 }, [{ conversationId: "c1", leadId: "L1", status: "pendente", assignedToId: "S3", dueAt: new Date(0), attempts: 1, sdr: true }], ["A", "S1", "S3", "B"]);
+    await m.svc.reassignExpired();
+    expect(m.assignments[1]).toMatchObject({ assignedToId: "B", status: "pendente", sdr: true });
+    const v = make({ ...base(), sdrMemberIds: ["S3"] }, [], ["A", "S1"]);
+    expect(await v.svc.enqueueLead({ conversationId: "c2", leadId: "L1", sdr: true })).toMatchObject({ status: "aguardando", sdr: true });
+  });
+
+  it("SDR sem ninguém cadastrado: formulário cai na fila normal (não fica parado)", async () => {
+    const m = make({ ...base(), sdrMemberIds: [] }, [], ["A", "B"]);
+    const a = await m.svc.enqueueLead({ conversationId: "c1", leadId: "L1", sdr: true });
+    expect(a).toMatchObject({ status: "pendente" });
+    expect(a!.sdr).toBeFalsy();
+  });
+
   it("lista SWAT: só corretor ativo, sem repetir, máximo 16", async () => {
     const m = make(base(), [], ["A"]);
     const muitos = Array.from({ length: 20 }, (_, i) => `X${i}`);
