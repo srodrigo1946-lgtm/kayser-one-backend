@@ -464,27 +464,37 @@ export class LeadQueueService {
   }
 
   /**
-   * Planilha do Diretor → Fila SDR (Rodrigo 30/11): cada lead da planilha que ainda está com o
-   * Diretor (ou sem dono) e em Novo Lead entra na fila SDR — 15 min pra tirar de Novo Lead, senão
-   * passa pro próximo SDR. Roda em 2º plano (planilha grande); devolve quantos vão entrar.
+   * Planilha do Diretor → Fila SDR (Rodrigo 30/11): PRIMEIRO a IA Kayser chama (reengajamento,
+   * 25/h 9h–22h); quem disser "sim" vai pra Fila SDR (15 min). Aqui só MARCA (viaSdr) os leads da
+   * planilha que ainda estão com o Diretor (ou sem dono). `naFila` = quantos a IA ainda vai chamar.
    */
-  async planilhaParaSdr(importId: string): Promise<{ naFila: number }> {
-    const s = await this.getSettings();
-    if (!s.enabled) throw new BadRequestException("A fila está desligada (Fila de Leads → Fila ligada).");
-    const ids: { id: string }[] = await this.leadsRepo.query(
-      `SELECT l.id FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
-        WHERE l."importLote" = $1 AND l.status::text = 'novo_lead' AND (l."responsavelId" IS NULL OR u.role = 'diretor')`,
+  async planilhaParaSdr(importId: string): Promise<{ naFila: number; marcados: number }> {
+    const r: { id: string; chamar: boolean }[] = await this.leadsRepo.query(
+      `UPDATE leads l SET "viaSdr" = true, "corujaoLiberado" = false
+         FROM leads x LEFT JOIN users u ON u.id::text = x."responsavelId"::text
+        WHERE l.id = x.id AND x."importLote" = $1 AND x.status::text NOT IN ('venda_ganha')
+          AND (x."responsavelId" IS NULL OR u.role = 'diretor')
+        RETURNING l.id, (l."reengajadoEm" IS NULL AND l."naoPerturbe" = false) AS chamar`,
       [importId]
-    );
-    (async () => {
-      let n = 0;
-      for (const { id } of ids) {
-        const r = await this.distribuirLeadManual(id, false, true).catch(() => null);
-        if (r && (r.status === "distribuido" || r.status === "aguardando")) n++;
-      }
-      this.logger.log(`Planilha ${importId} → Fila SDR: ${n}/${ids.length} lead(s).`);
-    })();
-    return { naFila: ids.length };
+    ).then((x: any) => (Array.isArray(x[0]) ? x[0] : x));
+    this.logger.log(`Planilha ${importId} → IA Kayser → Fila SDR: ${r.length} marcado(s).`);
+    return { naFila: r.filter((x) => x.chamar).length, marcados: r.length };
+  }
+
+  /**
+   * Leads escolhidos pelo Diretor (planilha antiga esperando no Corujão) → IA Kayser chama → "sim" → Fila SDR (30/11).
+   * Só marca (viaSdr) e tira do repique; quem já foi chamado antes não é chamado de novo.
+   */
+  async leadsParaSdr(ids: string[]): Promise<{ naFila: number; marcados: number }> {
+    const lista = [...new Set(ids.filter(Boolean))].slice(0, 500);
+    if (!lista.length) return { naFila: 0, marcados: 0 };
+    const r: { id: string; chamar: boolean }[] = await this.leadsRepo.query(
+      `UPDATE leads SET "viaSdr" = true, "corujaoLiberado" = false WHERE id::text = ANY($1)
+        RETURNING id, ("reengajadoEm" IS NULL AND "naoPerturbe" = false) AS chamar`,
+      [lista]
+    ).then((x: any) => (Array.isArray(x[0]) ? x[0] : x));
+    this.logger.log(`Diretor → IA Kayser → Fila SDR: ${r.length} marcado(s).`);
+    return { naFila: r.filter((x) => x.chamar).length, marcados: r.length };
   }
 
   /**

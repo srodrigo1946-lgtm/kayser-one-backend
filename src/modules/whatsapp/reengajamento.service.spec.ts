@@ -150,6 +150,28 @@ describe("2ª chamada (01/11)", () => {
     expect(fila.distribuirLeadManual).not.toHaveBeenCalled();
     expect(upd.find((d) => d.responsavelId)?.responsavelId).toBe("C1");
   });
+  it("planilha → SDR (30/11): IA chamou, SIM → Novo Lead e Fila SDR; NÃO → sai; outra coisa → IA", async () => {
+    const { ReengajamentoService } = require("./reengajamento.service");
+    const mk = (texto: string) => {
+      const lead = { id: "L1", name: "ana", status: "novo_lead", viaSdr: true, reengajadoEm: new Date(), responsavelId: "D" };
+      const upd: any[] = [];
+      const leads: any = { findOne: async () => lead, update: async (_id: string, d: any) => upd.push(d), delete: async () => null, query: async () => [], manager: { query: async () => [] } };
+      const fila: any = { distribuirLeadManual: jest.fn(async () => ({ status: "distribuido" })) };
+      const s = new ReengajamentoService(leads, {} as any, {} as any, { sendText: async () => null } as any, fila, { classificarInteresse: async () => "outro" } as any, {} as any);
+      (s as any).registrar = jest.fn(async () => null);
+      (s as any).removerPorNao = jest.fn(async () => true);
+      return { r: s.tratarResposta("L1", texto, "inst", "55"), upd, fila, s };
+    };
+    const sim = mk("quero sim");
+    expect(await sim.r).toBe(true);
+    expect(sim.fila.distribuirLeadManual).toHaveBeenCalledWith("L1", false, true);
+    expect(sim.upd[0]).toEqual(expect.objectContaining({ status: "novo_lead", viaSdr: false }));
+    const nao = mk("não");
+    expect(await nao.r).toBe(true);
+    expect((nao.s as any).removerPorNao).toHaveBeenCalled();
+    expect(nao.fila.distribuirLeadManual).not.toHaveBeenCalled();
+    expect(await mk("quem é?").r).toBe("ia");
+  });
 });
 
 describe("Filas independentes na mesma hora (27/10)", () => {

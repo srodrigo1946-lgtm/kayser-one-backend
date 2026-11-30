@@ -13,6 +13,10 @@ class UpdateQueueDto {
   @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true }) sdrMemberIds?: string[];
 }
 
+class IdsSdrDto {
+  @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) ids!: string[];
+}
+
 class DistribuirDto {
   // true = fila SWAT (só os SWAT de plantão); vazio = fila normal.
   @IsOptional() @IsBoolean() swat?: boolean;
@@ -89,6 +93,13 @@ export class LeadQueueController {
   @ApiOperation({ summary: "Manda a planilha (leads ainda com o Diretor, em Novo Lead) pra Fila SDR (somente Diretor)" })
   planilhaSdr(@Param("importId") importId: string) {
     return this.queue.planilhaParaSdr(importId);
+  }
+
+  @Post("sdr")
+  @UseGuards(DiretorGuard)
+  @ApiOperation({ summary: "Manda leads escolhidos (ex.: planilha antiga do Corujão) pra Fila SDR (somente Diretor)" })
+  leadsSdr(@Body() dto: IdsSdrDto) {
+    return this.queue.leadsParaSdr(dto.ids);
   }
 
   @Post("agendar/:leadId")

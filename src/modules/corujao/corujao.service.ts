@@ -107,6 +107,15 @@ export class CorujaoService {
     return { released, ...c };
   }
 
+  /** Os N mais antigos esperando liberação (planilha antiga/repique) — o Diretor manda pra Fila SDR (30/11). */
+  async candidatosSdr(qtd: number): Promise<string[]> {
+    const s = await this.settings.get();
+    const where = await this.eligibleWhere(s, false);
+    if (!where.length) return [];
+    const n = qtd > 0 ? Math.min(500, Math.floor(qtd)) : 500;
+    return (await this.leadsRepo.find({ where, order: { updatedAt: "ASC" }, take: n, select: ["id"] as any })).map((l) => l.id);
+  }
+
   /** Diretor tira do pool os leads liberados (voltam pra fila; corretor deixa de ver). */
   async removerDoPool(): Promise<{ removidos: number; noPool: number; naoLiberados: number }> {
     const s = await this.settings.get();

@@ -160,6 +160,17 @@ export class ReengajamentoService {
         )
         .catch(() => [])
     ).filter(temTelefone);
+    // Planilha → Fila SDR (Rodrigo 30/11): a IA chama primeiro (mensagem de 1º contato); "sim" → Fila SDR.
+    const doSdr: any[] =
+      s.reengajarAtivo === false
+        ? []
+        : (
+            await this.leads.find({
+              where: { viaSdr: true, reengajadoEm: IsNull(), naoPerturbe: false } as any,
+              order: { createdAt: "ASC" },
+              take: REENGAJAR_POR_HORA * 2,
+            })
+          ).filter(temTelefone);
     const semInteresse =
       s.reengajarAtivo === false
         ? []
@@ -173,7 +184,7 @@ export class ReengajamentoService {
     // 2ª chamada (só fila do Diretor): 15+ dias da 1ª, sem NENHUMA resposta do cliente depois dela.
     // Só entra quando a 1ª chamada não preenche a parte da hora. Máximo: 2 chamadas por cliente.
     const segundas: any[] =
-      s.reengajarAtivo === false || semInteresse.length >= REENGAJAR_POR_HORA
+      s.reengajarAtivo === false || doSdr.length + semInteresse.length >= REENGAJAR_POR_HORA
         ? []
         : (
             await this.leads
@@ -187,7 +198,7 @@ export class ReengajamentoService {
           ).filter(temTelefone);
     // Filas independentes: cada uma tem a sua metade da hora (a sobra de uma vai pra outra),
     // pra fila dos gestores não parar o reengajamento do Diretor (e vice-versa).
-    const fila: any[] = dividirHora(daEquipe, [...semInteresse, ...segundas], REENGAJAR_POR_HORA);
+    const fila: any[] = dividirHora(daEquipe, [...doSdr, ...semInteresse, ...segundas], REENGAJAR_POR_HORA);
     if (!fila.length) return;
     // Só cita empreendimento que EXISTE no cadastro (o campo às vezes guarda resposta de formulário, ex.: "Agende sua visita!").
     const nomesImoveis = ((await this.imoveis.findAll().catch(() => [])) as any[]).map((p) => p.name as string);
@@ -206,7 +217,7 @@ export class ReengajamentoService {
           const equipe = l.filaEquipeId as string | undefined;
           // Lead da equipe: a conversa aparece pra quem é o dono (gestor, ou o corretor que já recebeu na planilha).
           if (equipe) await this.leads.query(`UPDATE conversations SET "assignedToId" = $1 WHERE id = $2`, [l.responsavelId || equipe, conv.id]).catch(() => null);
-          const texto = (equipe ? mensagemPrimeiroContato : l.segunda ? mensagemSegundaChamada : mensagemReengajar)(l.name, empreendimentoReal(l.empreendimento), i + new Date().getHours());
+          const texto = (equipe || l.viaSdr ? mensagemPrimeiroContato : l.segunda ? mensagemSegundaChamada : mensagemReengajar)(l.name, empreendimentoReal(l.empreendimento), i + new Date().getHours());
           await this.whatsapp.sendText(`user_${central}`, phone, texto);
           await this.conversations.addMessage(conv.id, texto, "out", true);
           await this.registrar(l, "enviado", undefined, equipe);
@@ -238,6 +249,7 @@ export class ReengajamentoService {
   async tratarResposta(leadId: string, texto: string, instancia: string, destino: string): Promise<boolean | "ia"> {
     const lead = await this.leads.findOne({ where: { id: leadId } });
     if (lead?.filaEquipeId) return this.respostaDaEquipe(lead, texto, instancia, destino);
+    if ((lead as any)?.viaSdr) return this.respostaViaSdr(lead!, texto, instancia, destino);
     // Prazo de resposta conta da última chamada (1ª ou 2ª).
     const ultima = (lead as any)?.reengajado2Em || (lead as any)?.reengajadoEm;
     const quando = ultima ? new Date(ultima).getTime() : 0;
@@ -265,6 +277,31 @@ export class ReengajamentoService {
       .sendText(instancia, destino, `Que ótimo${nome ? `, ${nome}` : ""}! 😊 Já vou te colocar em contato com um especialista da Kayser.`)
       .catch(() => null);
     this.logger.log(`Reengajamento: lead ${lead.id} tem interesse — voltou pro corretor ${dono ?? "(sem dono)"}, fora da fila.`);
+    return true;
+  }
+
+  /**
+   * Resposta de lead da planilha → Fila SDR (Rodrigo 30/11): "não" → sai do Kayser; "sim" → Novo Lead
+   * e Fila SDR (15 min pro SDR de plantão); outra coisa → a IA conversa e qualifica.
+   */
+  private async respostaViaSdr(lead: Lead, texto: string, instancia: string, destino: string): Promise<boolean | "ia"> {
+    const quando = lead.reengajadoEm ? new Date(lead.reengajadoEm as any).getTime() : 0;
+    if (!quando || Date.now() - quando > 15 * 86_400_000) return false;
+    let r = classificarResposta(texto);
+    if (r === "outro") r = await this.ai.classificarInteresse(texto);
+    if (r === "outro") return "ia";
+    await this.registrar(lead, r, texto);
+    if (r === "nao") return this.removerPorNao(lead, instancia, destino);
+    await this.leads.update(lead.id, { status: LeadStatus.NOVO_LEAD, viaSdr: false } as any);
+    const nome = primeiroNome(lead.name);
+    await this.whatsapp
+      .sendText(instancia, destino, `Que ótimo${nome ? `, ${nome}` : ""}! 😊 Já vou te colocar em contato com um especialista da Kayser.`)
+      .catch(() => null);
+    const a = await this.fila.distribuirLeadManual(lead.id, false, true).catch((e) => {
+      this.logger.warn(`Reengajamento SDR: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
+      return null;
+    });
+    this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → Fila SDR (${a?.status ?? "falhou"}).`);
     return true;
   }
 

@@ -102,6 +102,18 @@ describe("Fila SWAT (11/11)", () => {
     expect(await m.svc.liberarAguardando()).toBe(0); // turno com corretores normais: continua esperando
   });
 
+  it("planilha antiga → SDR: só MARCA pra IA chamar primeiro (não distribui direto)", async () => {
+    const m = make({ ...base(), sdrMemberIds: ["S3"] }, [], ["S3"]);
+    const dist = jest.fn();
+    (m.svc as any).distribuirLeadManual = dist;
+    const q = jest.fn(async () => [[{ id: "L1", chamar: true }, { id: "L2", chamar: false }], 2]);
+    (m.svc as any).leadsRepo.query = q;
+    expect(await m.svc.leadsParaSdr(["L1", "L1", "L2"])).toEqual({ naFila: 1, marcados: 2 });
+    expect((q.mock.calls[0] as any)[0]).toContain(`"viaSdr" = true`);
+    expect((q.mock.calls[0] as any)[1]).toEqual([["L1", "L2"]]);
+    expect(dist).not.toHaveBeenCalled();
+  });
+
   it("lista SWAT: só corretor ativo, sem repetir, máximo 16", async () => {
     const m = make(base(), [], ["A"]);
     const muitos = Array.from({ length: 20 }, (_, i) => `X${i}`);

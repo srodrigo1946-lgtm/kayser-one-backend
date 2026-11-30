@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Request, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Request, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from "class-validator";
 import { CorujaoService } from "./corujao.service";
@@ -74,6 +74,13 @@ export class CorujaoController {
   @ApiOperation({ summary: "Libera N leads da fila pro pool do repique (somente Diretor)" })
   liberar(@Body() dto: LiberarDto) {
     return this.corujao.liberar(dto.qtd);
+  }
+
+  @Get("candidatos-sdr")
+  @UseGuards(DiretorGuard)
+  @ApiOperation({ summary: "Ids dos N leads mais antigos esperando liberação (pra mandar pra Fila SDR; qtd=0 = todos, até 500)" })
+  candidatosSdr(@Query("qtd") qtd?: string) {
+    return this.corujao.candidatosSdr(Number(qtd) || 0);
   }
 
   @Post("remover-pool")

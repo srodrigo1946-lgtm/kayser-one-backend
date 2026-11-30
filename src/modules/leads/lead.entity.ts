@@ -145,6 +145,10 @@ export class Lead {
   @Column({ default: false })
   sdr: boolean;
 
+  // Planilha → Fila SDR (Rodrigo 30/11): a IA Kayser chama primeiro; "sim" → Fila SDR.
+  @Column({ default: false })
+  viaSdr: boolean;
+
   // Bolsão (20/11): lead SWAT parado 48h na 1ª etapa → qualquer um do K1 pode pegar.
   @Column({ default: false })
   bolsao: boolean;
