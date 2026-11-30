@@ -144,6 +144,13 @@ export class RelatorioGerentesService {
     if (falhas.length) this.logger.warn(`Relatório dos gerentes: ${falhas.length} falha(s): ${falhas.map((x: any) => x.erro).join(" | ").slice(0, 300)}`);
   }
 
+  /** Envio único pedido pelo Rodrigo: hoje, 30/11/2026 às 13h (depois, só as segundas 9h30). */
+  @Cron("0 13 * * *", { timeZone: "America/Sao_Paulo" })
+  async envioUnico3011() {
+    // ponytail: data fixa; apagar este método depois de 30/11/2026.
+    if (hojeSP() === "2026-11-30") await this.segunda();
+  }
+
   /**
    * Manda por e-mail (Resend) o relatório de cada gerente — só o time dele — com o Diretor em cópia.
    * `ids` limita os gerentes; `para` troca o destinatário (teste: vai só pra esse e-mail, sem cópia).
