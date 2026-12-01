@@ -1,4 +1,4 @@
-import { LeadQueueService, SWAT_SLA_MIN } from "./lead-queue.service";
+import { IA_SDR_MIN, LeadQueueService, SWAT_SLA_MIN } from "./lead-queue.service";
 
 // Fila SWAT (Rodrigo 11/11): só os SWAT de plantão recebem; prazo 15 min; lead SWAT só fica na SWAT.
 function make(settings: any, assignments: any[], turno: string[] | null, lead: any = { id: "L1", status: "novo_lead" }) {
@@ -11,6 +11,7 @@ function make(settings: any, assignments: any[], turno: string[] | null, lead: a
   const assignRepo: any = {
     findOne: jest.fn(async ({ where }: any) => assignments.find((a) => (Array.isArray(where) ? where : [where]).some((w: any) => bate(a, w))) || null),
     find: jest.fn(async ({ where }: any = {}) => assignments.filter((a) => !where || a.status === where.status)),
+    count: jest.fn(async ({ where }: any) => assignments.filter((a) => bate(a, where)).length),
     create: jest.fn((v: any) => v),
     save: jest.fn(async (v: any) => {
       if (!assignments.includes(v)) assignments.push(v);
@@ -80,11 +81,22 @@ describe("Fila SWAT (11/11)", () => {
     expect(await m.svc.promoverSwat("L1")).toBe(false);
   });
 
-  it("SDR: lead SDR vai só pros SDR de plantão, 15 min, separado da SWAT", async () => {
+  it("SDR (01/12): IA Kayser atende primeiro; depois vai só pros SDR de plantão, 15 min", async () => {
     const m = make({ ...base(), sdrMemberIds: ["S3"], sdrPointer: 0 }, [], ["A", "S1", "S3"]);
     const a = await m.svc.enqueueLead({ conversationId: "c1", leadId: "L1", sdr: true });
-    expect(a).toMatchObject({ assignedToId: "S3", status: "pendente", sdr: true, swat: false });
+    expect(a).toMatchObject({ assignedToId: "", status: "aguardando", sdr: true, swat: false });
+    expect(Math.round((new Date(a!.agendadoPara!).getTime() - Date.now()) / 60_000)).toBe(IA_SDR_MIN);
+    expect(await m.svc.iaAtendeSdr("c1")).toBe(true);
+    expect(await m.svc.liberarAguardando()).toBe(0); // ainda na vez da IA
+    a!.agendadoPara = new Date(Date.now() - 1000); // acabou a vez da IA (ou visita marcada)
+    expect(await m.svc.liberarAguardando()).toBe(1);
+    expect(a).toMatchObject({ assignedToId: "S3", status: "pendente", sdr: true });
     expect(Math.round((new Date(a!.dueAt).getTime() - Date.now()) / 60_000)).toBe(SWAT_SLA_MIN);
+  });
+
+  it("SDR: lead SDR com visita marcada pela IA NÃO vira SWAT", async () => {
+    const m = make({ ...base(), sdrMemberIds: ["S3"] }, [{ conversationId: "c1", leadId: "L1", status: "aguardando", assignedToId: "", sdr: true }], ["S1"]);
+    expect(await m.svc.promoverSwat("L1")).toBe(false);
   });
 
   it("SDR: prazo venceu gira só entre SDR; sem SDR de plantão espera", async () => {

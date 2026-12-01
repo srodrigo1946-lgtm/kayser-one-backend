@@ -297,15 +297,24 @@ export class ReengajamentoService {
     if (r === "nao") return this.removerPorNao(lead, instancia, destino);
     const swat = !!(lead as any).viaSwat;
     await this.leads.update(lead.id, { status: LeadStatus.NOVO_LEAD, viaSdr: false, viaSwat: false } as any);
+    if (!swat) {
+      // SDR (Rodrigo 01/12): entra na Fila SDR na vez da IA — ela já responde e tenta agendar no stand.
+      const a = await this.fila.distribuirLeadManual(lead.id, false, true).catch((e) => {
+        this.logger.warn(`Reengajamento SDR: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
+        return null;
+      });
+      this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → IA Kayser → Fila SDR (${a?.status ?? "falhou"}).`);
+      return "ia";
+    }
     const nome = primeiroNome(lead.name);
     await this.whatsapp
       .sendText(instancia, destino, `Que ótimo${nome ? `, ${nome}` : ""}! 😊 Já vou te colocar em contato com um especialista da Kayser.`)
       .catch(() => null);
-    const a = await this.fila.distribuirLeadManual(lead.id, swat, !swat).catch((e) => {
-      this.logger.warn(`Reengajamento ${swat ? "SWAT" : "SDR"}: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
+    const a = await this.fila.distribuirLeadManual(lead.id, true, false).catch((e) => {
+      this.logger.warn(`Reengajamento SWAT: falha ao enfileirar ${lead.id}: ${(e as Error).message}`);
       return null;
     });
-    this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → Fila ${swat ? "SWAT" : "SDR"} (${a?.status ?? "falhou"}).`);
+    this.logger.log(`Reengajamento: lead ${lead.id} (planilha) disse sim → Fila SWAT (${a?.status ?? "falhou"}).`);
     return true;
   }
 

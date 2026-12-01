@@ -28,7 +28,7 @@ export class KanbanController {
   @Get("board")
   @ApiOperation({ summary: "Retorna o board completo com leads por coluna" })
   getBoard(@Request() req: any, @Query("fila") fila?: string) {
-    return this.kanbanService.getBoard(req.user, fila === "swat" ? "swat" : fila === "normal" ? "normal" : undefined);
+    return this.kanbanService.getBoard(req.user, fila === "swat" ? "swat" : fila === "sdr" ? "sdr" : fila === "normal" ? "normal" : undefined);
   }
 
   @Get("columns")

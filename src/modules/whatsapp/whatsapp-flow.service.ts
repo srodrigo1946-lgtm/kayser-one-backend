@@ -95,6 +95,26 @@ Hoje é ${hoje} (horário de Brasília). Nenhum corretor está de plantão agora
 }
 
 /**
+ * Lead da Fila SDR (Rodrigo 01/12): a IA atende primeiro, capricha no atendimento e tenta
+ * agendar a visita NO STAND DE VENDAS; depois o corretor SDR assume (com a visita na agenda).
+ */
+export function promptSdr(marca?: string | null): string {
+  const hoje = new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const quem = marca ? `a *One*, assistente de inteligência artificial da *${marca}* (não use o nome "Kayser")` : "o *Kayser*, assistente de inteligência artificial da equipe";
+  return `=== VOCÊ ATENDE ESTE CLIENTE PRIMEIRO — OBJETIVO: VISITA NO STAND ===
+Hoje é ${hoje} (horário de Brasília). Você é ${quem}. Um especialista assume a conversa em seguida.
+- Se ainda não se apresentou nesta conversa, apresente-se numa frase curta. Depois não se apresente de novo.
+- Atenda com capricho: cordial, animado e breve (mensagens curtas, uma pergunta por vez). Responda as dúvidas SÓ com a base de conhecimento e a lista de empreendimentos; se não souber, diga que o especialista confirma.
+- Entenda o que o cliente procura (empreendimento/região, quartos, renda, FGTS/entrada) com naturalidade, sem interrogatório.
+- Seu objetivo principal é AGENDAR UMA VISITA AO STAND DE VENDAS do empreendimento (de preferência no stand — é lá que ele vê o decorado e as condições). Diga o endereço do stand que está na lista de empreendimentos e pergunte o melhor dia e horário.
+- Se ele não puder ir ao stand, ofereça uma conversa com o especialista (ligação ou videochamada) e combine o melhor horário.
+- Quando ele escolher dia E horário, confirme repetindo a data completa e o local (ex.: "sábado, 06/12 às 10h, no stand do Ilha Stay") e diga que o especialista vai falar com ele para confirmar.
+- Formato WhatsApp: negrito com UMA estrela (*assim*), sem títulos (#), sem linhas "---", sem tabelas.
+- Se pedir para falar com uma pessoa, diga que o especialista já vai falar com ele.
+- Não prometa preço/condição que não esteja na base de conhecimento.`;
+}
+
+/**
  * Cliente respondeu à nossa chamada (reengajamento / 1º contato da planilha) com pergunta
  * ou comentário ("depende do local", "em qual estado?"): a IA conversa e qualifica (Rodrigo 25/11).
  */
@@ -396,7 +416,8 @@ export class WhatsappFlowService {
           // Pergunta/comentário à nossa chamada: a IA responde e qualifica — a não ser que um humano já esteja na conversa.
           if ((!mediaType || audioTranscrito) && !(await this.conversations.humanoRespondeuRecente(conv.id, 12))) {
             const marca = (await this.settings.get()).marcaNome;
-            return this.responderForaDoPlantao(conv, instanceName, remoteJidFull, responderEmAudio, promptRespostaChamada(marca));
+            const sdr = await this.leadQueue.iaAtendeSdr(conv.id).catch(() => false);
+            return this.responderForaDoPlantao(conv, instanceName, remoteJidFull, responderEmAudio, sdr ? promptSdr(marca) : promptRespostaChamada(marca));
           }
           return { persisted: true, autoReply: false, reengajamento: true };
         }
@@ -440,7 +461,9 @@ export class WhatsappFlowService {
         if (fila.enabled && !(await this.leadQueue.estaAguardando(conv.id))) {
           return { persisted: true, autoReply: false, central: true };
         }
-        return this.responderForaDoPlantao(conv, instanceName, remoteJidFull, responderEmAudio);
+        // Lead SDR na vez da IA: roteiro de agendar no stand (Rodrigo 01/12).
+        const sdr = await this.leadQueue.iaAtendeSdr(conv.id).catch(() => false);
+        return this.responderForaDoPlantao(conv, instanceName, remoteJidFull, responderEmAudio, sdr ? promptSdr((await this.settings.get()).marcaNome) : undefined);
       }
 
       // Mídia (imagem/áudio/etc.) é registrada, mas a IA não responde a ela (não "vê" o conteúdo).

@@ -162,8 +162,9 @@ describe("2ª chamada (01/11)", () => {
       (s as any).removerPorNao = jest.fn(async () => true);
       return { r: s.tratarResposta("L1", texto, "inst", "55"), upd, fila, s };
     };
+    // SIM (01/12): entra na Fila SDR na vez da IA e a IA já responde ("ia") tentando agendar no stand.
     const sim = mk("quero sim");
-    expect(await sim.r).toBe(true);
+    expect(await sim.r).toBe("ia");
     expect(sim.fila.distribuirLeadManual).toHaveBeenCalledWith("L1", false, true);
     expect(sim.upd[0]).toEqual(expect.objectContaining({ status: "novo_lead", viaSdr: false }));
     const nao = mk("não");

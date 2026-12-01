@@ -61,14 +61,18 @@ export class KanbanService {
     return this.columnsRepo.find({ order: { position: "ASC" } });
   }
 
-  async getBoard(user: User, fila?: "normal" | "swat") {
+  async getBoard(user: User, fila?: "normal" | "swat" | "sdr") {
     // Corretor não vê as colunas marcadas "só gerente pra cima".
     const columns = (await this.listColumns()).filter((c) => !c.somenteGestores || ehGestor(user));
     // Escopo por equipe: Diretor (null) vê todos; demais veem só a sua equipe.
     const scopeIds = await this.users.getScopeIds(user);
     const where: any = scopeIds === null ? {} : { responsavelId: In(scopeIds) };
     // Kanban SWAT (11/11): leads SWAT num quadro separado. Sem `fila` = todos (painéis/relatórios).
-    if (fila) where.swat = fila === "swat";
+    // Kanban SDR (01/12): idem, leads da fila SDR.
+    if (fila) {
+      where.swat = fila === "swat";
+      if (fila !== "swat") where.sdr = fila === "sdr";
+    }
     const leads = await this.leadsRepo.find({
       where,
       relations: ["responsavel"],

@@ -30,6 +30,13 @@ import { ConfigService } from "@nestjs/config";
 export const SWAT_SLA_MIN = 15;
 
 /**
+ * Fila SDR (Rodrigo 01/12): a IA Kayser atende o lead primeiro e tenta agendar visita no stand;
+ * marcou a visita (ou passou este tempo) → vai pro corretor SDR de plantão.
+ * ponytail: conta com a IA ligada (aiAutoReply); desligada, o lead só espera esse tempo.
+ */
+export const IA_SDR_MIN = 30;
+
+/**
  * Posição de quem é o próximo do rodízio: pela PESSOA gravada (proximoId) quando ela
  * ainda está no turno; senão pela posição antiga (pointer). A lista muda com check-in/saída,
  * e só a posição fazia o "Próximo" andar sem lead entregue (Rodrigo 21/11).
@@ -260,7 +267,8 @@ export class LeadQueueService {
         { leadId, status: "aguardando" },
       ],
     });
-    if (!aberta || aberta.swat) return false;
+    // Lead SDR continua SDR (Rodrigo 01/12): a visita marcada só libera pro corretor SDR.
+    if (!aberta || aberta.swat || aberta.sdr) return false;
     aberta.status = "expirado";
     await this.assignRepo.save(aberta);
     const nova = await this.enqueueLead({ conversationId: aberta.conversationId, leadId, swat: true });
@@ -373,6 +381,22 @@ export class LeadQueueService {
       const flags = { swat: g === "swat", sdr: g === "sdr" };
       // Marca o lead: SWAT → Kanban SWAT; SDR → selo 🎧 SDR.
       if (input.leadId) await this.leadsRepo.update(input.leadId, (g === "swat" ? { swat: true } : { sdr: true }) as any);
+      // SDR: a IA Kayser atende primeiro (janela IA_SDR_MIN); o liberarAguardando passa pro SDR depois.
+      if (g === "sdr") {
+        this.logger.log(`Lead SDR ${input.conversationId} → IA Kayser atende primeiro (${IA_SDR_MIN} min).`);
+        return this.assignRepo.save(
+          this.assignRepo.create({
+            conversationId: input.conversationId,
+            leadId: input.leadId,
+            assignedToId: "",
+            dueAt: new Date(),
+            status: "aguardando",
+            attempts: 0,
+            agendadoPara: new Date(Date.now() + IA_SDR_MIN * 60_000),
+            ...flags,
+          })
+        );
+      }
       const grupo = await this.grupoDoTurno(s, g);
       if (grupo.length === 0) {
         this.logger.log(`Lead ${g.toUpperCase()} ${input.conversationId} sem ${g.toUpperCase()} de plantão → aguardando.`);
@@ -575,6 +599,8 @@ export class LeadQueueService {
     const agora = Date.now();
     let count = 0;
     for (const a of espera) {
+      // Lead AGENDADO pra mais tarde (ou SDR ainda com a IA): segura até o horário.
+      if (a.agendadoPara && new Date(a.agendadoPara).getTime() > agora) continue;
       // Lead SWAT/SDR só sai pro próprio grupo de plantão; sem nenhum, continua esperando.
       const g = grupoDe(a);
       if (g) {
@@ -593,8 +619,6 @@ export class LeadQueueService {
         count++;
         continue;
       }
-      // Lead AGENDADO pra mais tarde: segura até o horário marcado.
-      if (a.agendadoPara && new Date(a.agendadoPara).getTime() > agora) continue;
       // Conversa pessoal ("não é lead") ou lead excluído → encerra, não distribui.
       if (await this.assignmentMorto(a)) {
         a.status = "atendido";
@@ -652,6 +676,11 @@ export class LeadQueueService {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando" } })) > 0;
   }
 
+  /** Lead SDR na vez da IA (Rodrigo 01/12): a IA usa o roteiro de agendar no stand. */
+  async iaAtendeSdr(conversationId: string): Promise<boolean> {
+    return (await this.assignRepo.count({ where: { conversationId, status: "aguardando", sdr: true } as any })) > 0;
+  }
+
   /** Visita futura marcada pela IA pra este lead (se houver). */
   async visitaIAdoLead(leadId: string): Promise<Appointment | null> {
     return this.apptRepo.findOne({
@@ -704,6 +733,8 @@ export class LeadQueueService {
       } as any)
       .catch(() => {});
     this.logger.log(`IA agendou visita do lead ${leadId} para ${quando.toISOString()}.`);
+    // SDR: visita marcada → acaba a vez da IA; o próximo minuto já passa pro corretor SDR (com a visita).
+    await this.assignRepo.update({ leadId, status: "aguardando", sdr: true } as any, { agendadoPara: new Date() } as any).catch(() => null);
     // Pediu visita = lead qualificado → fila SWAT (se ainda não tem corretor atendendo).
     await this.promoverSwat(leadId).catch((err) => this.logger.warn(`Falha ao promover SWAT: ${(err as Error).message}`));
     return appt;
