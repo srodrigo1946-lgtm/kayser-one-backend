@@ -50,7 +50,7 @@ export class UsersService {
     if (dto.aiProvider !== undefined) u.aiProvider = dto.aiProvider || null;
     if (dto.aiModel !== undefined) u.aiModel = dto.aiModel || null;
     if (dto.aiApiKey === "__clear__") u.aiApiKey = null;
-    else if (dto.aiApiKey) u.aiApiKey = dto.aiApiKey;
+    else if (dto.aiApiKey?.trim()) u.aiApiKey = dto.aiApiKey.trim();
     await this.usersRepo.save(u);
     return this.getMyAi(userId);
   }

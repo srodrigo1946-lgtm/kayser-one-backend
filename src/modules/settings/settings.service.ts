@@ -130,6 +130,7 @@ export class SettingsService {
     const settings = await this.get();
     // Não sobrescreve segredos com vazio (permite manter os existentes).
     for (const k of ["aiApiKey", "audioApiKey", "metaPageToken", "metaVerifyToken", "ioneClaudeKey", "ioneOpenaiKey", "tathyClaudeKey"] as const) {
+      if (typeof dto[k] === "string") dto[k] = (dto[k] as string).trim(); // espaço colado junto invalidava a chave
       if (dto[k] === "" || dto[k] === undefined) delete dto[k];
     }
     Object.assign(settings, dto);

@@ -90,8 +90,9 @@ export class AiService {
 
   /** Mapeia um usuário (ou o req.user) para override de IA; undefined se não tem chave própria. */
   userAiFrom(u?: { aiProvider?: string; aiModel?: string; aiApiKey?: string } | null): UserAiConfig | undefined {
-    if (!u?.aiApiKey) return undefined;
-    return { provider: u.aiProvider, model: u.aiModel, apiKey: u.aiApiKey };
+    // trim: chave colada com espaço/quebra de linha dava "invalid x-api-key" (01/12).
+    if (!u?.aiApiKey?.trim()) return undefined;
+    return { provider: u.aiProvider, model: u.aiModel, apiKey: u.aiApiKey.trim() };
   }
 
   /** Monta o prompt de sistema a partir das configurações + conhecimento relevante (RAG). */
@@ -119,13 +120,13 @@ export class AiService {
     if (userAi?.apiKey) {
       const provider = (userAi.provider as AiProvider) || settings.aiProvider || AiProvider.ANTHROPIC;
       const model = userAi.model || DEFAULT_MODELS[provider];
-      return { provider, model, apiKey: userAi.apiKey };
+      return { provider, model, apiKey: userAi.apiKey.trim() };
     }
 
     // 2) Chave da empresa (Settings) → 3) env.
     const provider = settings.aiProvider || AiProvider.ANTHROPIC;
     const model = settings.aiModel || DEFAULT_MODELS[provider];
-    const apiKey = settings.aiApiKey || this.config.get(envKeyName[provider]);
+    const apiKey = (settings.aiApiKey || this.config.get<string>(envKeyName[provider]) || "").trim();
     if (!apiKey) {
       throw new BadRequestException(
         `API Key da IA (${provider}) não configurada. Configure a sua na página IA Agente, ou peça ao Diretor a chave da empresa.`
@@ -149,7 +150,9 @@ export class AiService {
       settings.aiProvider === AiProvider.ANTHROPIC ? settings.aiApiKey : undefined,
       this.config.get<string>("ANTHROPIC_API_KEY"),
       settings.ioneClaudeKey,
-    ].filter((k, i, a): k is string => !!k && a.indexOf(k) === i);
+    ]
+      .map((k) => k?.trim())
+      .filter((k, i, a): k is string => !!k && a.indexOf(k) === i);
     if (candidatas.length) {
       const model = (settings.aiProvider === AiProvider.ANTHROPIC && settings.aiModel) || DEFAULT_MODELS[AiProvider.ANTHROPIC];
       let ultimoErro: any;
