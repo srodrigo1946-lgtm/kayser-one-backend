@@ -75,14 +75,15 @@ describe("MetaFormsService", () => {
       L1: ["960631980396672", "Ilha stay lead"],
       L2: ["26634231496201321", "Barra Olimpica"],
       L3: ["999", "SWAT 10 Stillo"],
+      L4: ["888", "Campanha SDR Dezembro"],
     };
     s.fetchLead = async (id: string) => ({ name: "X", phone: "21999998888", formId: forms[id][0], formulario: forms[id][1] });
     const criados: string[] = [];
     s.criarLead = async (d: any) => (criados.push(d.formulario), true);
     const evento = (leadgen_id: string) => ({ field: "leadgen", value: { leadgen_id, form_id: forms[leadgen_id][0] } });
-    await s.handleLeadgen({ entry: [{ changes: [evento("L1"), evento("L2"), evento("L3")] }] });
-    // Barra Olímpica (não marcado) fica fora; formulário com SWAT no nome entra sozinho.
-    expect(criados).toEqual(["Ilha stay lead", "SWAT 10 Stillo"]);
+    await s.handleLeadgen({ entry: [{ changes: [evento("L1"), evento("L2"), evento("L3"), evento("L4")] }] });
+    // Barra Olímpica (não marcado) fica fora; formulário com SWAT ou SDR no nome entra sozinho (02/12).
+    expect(criados).toEqual(["Ilha stay lead", "SWAT 10 Stillo", "Campanha SDR Dezembro"]);
   });
 
   it("1ª mensagem do formulário: Kayser fora do plantão, corretor no plantão", () => {

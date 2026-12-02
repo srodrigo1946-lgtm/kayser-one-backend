@@ -256,9 +256,10 @@ export class MetaFormsService {
       // Formulário com "SWAT" no nome entra sozinho (Rodrigo cria vários; 21/11) — os outros só se marcados.
       try {
         const dados = await this.fetchLead(leadgenId);
-        const ehSwat = /swat/i.test(dados?.formulario || "");
+        // "SDR" no nome também entra sozinho (Rodrigo 02/12: campanha SDR) → cai na Fila SDR.
+        const entraSozinho = /swat|\bsdr\b/i.test(dados?.formulario || "");
         // Confere com o form_id REAL (Graph API): evento sem form_id não fura o filtro.
-        if (!ehSwat && dados?.formId && permitidos.length && !permitidos.includes(dados.formId)) {
+        if (!entraSozinho && dados?.formId && permitidos.length && !permitidos.includes(dados.formId)) {
           this.logger.log(`Formulário ${dados.formId} fora da lista — lead ${leadgenId} ignorado.`);
           continue;
         }
