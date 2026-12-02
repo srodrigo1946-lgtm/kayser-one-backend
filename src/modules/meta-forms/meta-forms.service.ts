@@ -60,6 +60,14 @@ export function telefoneWhatsapp(phone: string): string {
 }
 
 /**
+ * Campanha SDR (Rodrigo 02/12): não cita empreendimento — o cliente se cadastrou pra saber
+ * como comprar apartamento no Recreio e na Barra Olímpica. Formulário com "SDR" no nome.
+ */
+export const ehFormSdr = (nome?: string | null) => /\bsdr\b/i.test(nome || "");
+const SDR_INTERESSE = "comprar apartamento no Recreio e na Barra Olímpica";
+const SDR_INTERESSE_MSG = "como comprar seu apartamento no *Recreio* e na *Barra Olímpica*";
+
+/**
  * 1ª mensagem pro cliente que preencheu o formulário. No plantão: avisa o nome do
  * corretor. Fora dele: o Kayser se apresenta (IA) e já puxa conversa. Sem IA ligada:
  * aviso simples de que um especialista vai chamar.
@@ -69,11 +77,16 @@ export function mensagemFormulario(p: {
   empreendimento?: string | null;
   corretor?: string | null;
   kayser: boolean;
+  sdr?: boolean;
 }): string {
   const oi = p.nome ? `Olá, ${p.nome}!` : "Olá!";
-  const sobre = p.empreendimento ? `sobre o *${p.empreendimento}*` : "sobre o imóvel";
+  const sobre = p.sdr ? `sobre ${SDR_INTERESSE_MSG}` : p.empreendimento ? `sobre o *${p.empreendimento}*` : "sobre o imóvel";
   if (p.corretor) {
     return `${oi} 👋 Recebemos seu cadastro ${sobre}. Você será atendido pelo nosso especialista *${p.corretor}*, que já vai falar com você por aqui. 🏡`;
+  }
+  // Campanha SDR (02/12): humano, sem cardápio de opções — já puxa a 1ª pergunta (morar ou investir).
+  if (p.kayser && p.sdr) {
+    return `${oi} Tudo bem? 😊 Aqui é o *Kayser*, assistente virtual da equipe. Vi que você se cadastrou pra saber ${SDR_INTERESSE_MSG} — que ótimo, são duas regiões que estão valorizando muito! Me conta: você está procurando pra *morar* ou pra *investir*?`;
   }
   if (p.kayser) {
     return `${oi} 👋 Eu sou o *Kayser*, assistente de inteligência artificial da equipe. Vi que você se cadastrou pra saber mais ${sobre} 🏡 Posso te mandar fotos, valores e condições, ou já agendar uma visita ao stand. O que prefere?`;
@@ -348,8 +361,10 @@ export class MetaFormsService {
     // Empreendimento: nome do formulário → campanha/conjunto/anúncio do Meta → respostas do formulário.
     // A SWAT usa vários empreendimentos (Rodrigo 20/11): nada fixo — sem pista, fica em branco.
     let imovel: Property | null = null;
+    const sdrCampanha = ehFormSdr(dados.formulario);
     const pistas = [dados.formulario, dados.anuncio, ...(dados.respostas ?? [])].filter(Boolean) as string[];
-    if (pistas.length) {
+    // Campanha SDR: sem empreendimento fixo (o anúncio é de região, não de um prédio).
+    if (pistas.length && !sdrCampanha) {
       const props = await this.leadsRepo.manager.getRepository(Property).find({ where: { active: true } }).catch(() => []);
       for (const p of pistas) if (!imovel) imovel = detectarEmpreendimento(p, props);
     }
@@ -362,7 +377,11 @@ export class MetaFormsService {
         origem: "formulario_meta",
         source: "formulario_meta",
         campanha: dados.formulario,
-        ...(dados.respostas?.length ? { observacoes: `${MARCA_FORMULARIO}\n${dados.respostas.join("\n")}` } : {}),
+        ...(dados.respostas?.length || sdrCampanha
+          ? {
+              observacoes: [MARCA_FORMULARIO, sdrCampanha ? `Interesse: ${SDR_INTERESSE}` : "", ...(dados.respostas ?? [])].filter(Boolean).join("\n"),
+            }
+          : {}),
         ...(imovel ? { propertyId: imovel.id, empreendimento: imovel.name } : {}),
       } as Partial<Lead>) as Lead
     );
@@ -535,6 +554,7 @@ export class MetaFormsService {
         empreendimento: lead.empreendimento,
         corretor,
         kayser: !corretor && !!s.aiAutoReply,
+        sdr: ehFormSdr(lead.campanha),
       });
       await this.whatsapp.sendText(`user_${diretor.id}`, lead.phone, msg);
       // isAI=true: é o Kayser/sistema falando — não conta como "humano respondeu".

@@ -196,3 +196,17 @@ describe("IA fora do plantão — marca própria", () => {
     expect(promptForaDoPlantao(null)).toContain("Eu sou o *Kayser*");
   });
 });
+
+describe("Gatilhos da SDR (02/12)", () => {
+  const { pedeEspecialista } = require("./whatsapp-flow.service");
+  it("pediu corretor/pessoa/simulação/como funciona → transfere", () => {
+    for (const t of ["quero falar com um corretor", "Quero falar com uma pessoa", "posso falar com especialista?", "quero uma simulação", "quero saber como funciona"]) {
+      expect(pedeEspecialista(t)).toBe(true);
+    }
+  });
+  it("conversa normal não transfere", () => {
+    for (const t of ["é pra morar", "minha renda é 8 mil", "quero agendar sábado", "tenho 30 mil de entrada"]) {
+      expect(pedeEspecialista(t)).toBe(false);
+    }
+  });
+});

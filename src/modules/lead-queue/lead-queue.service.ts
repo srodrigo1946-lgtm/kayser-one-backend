@@ -681,6 +681,11 @@ export class LeadQueueService {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando", sdr: true } as any })) > 0;
   }
 
+  /** Cliente SDR pediu corretor/simulação (gatilho, 02/12): acaba a vez da IA — o próximo minuto já passa pro SDR. */
+  async liberarSdrAgora(conversationId: string): Promise<void> {
+    await this.assignRepo.update({ conversationId, status: "aguardando", sdr: true } as any, { agendadoPara: new Date() } as any);
+  }
+
   /** Visita futura marcada pela IA pra este lead (se houver). */
   async visitaIAdoLead(leadId: string): Promise<Appointment | null> {
     return this.apptRepo.findOne({

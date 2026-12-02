@@ -95,6 +95,11 @@ describe("MetaFormsService", () => {
     expect(c).toContain("especialista *Marcelo Dias*");
     expect(c).not.toContain("Kayser");
     expect(mensagemFormulario({ nome: "", kayser: false })).toContain("Olá! 👋 Recebemos seu cadastro sobre o imóvel");
+    // Campanha SDR (02/12): não cita empreendimento — Recreio e Barra Olímpica.
+    const sdr = mensagemFormulario({ nome: "Agnaldo", empreendimento: "Ilha stay home Resort", kayser: true, sdr: true });
+    expect(sdr).toContain("comprar seu apartamento no *Recreio* e na *Barra Olímpica*");
+    expect(sdr).not.toContain("Ilha");
+    expect(sdr).toContain("*morar* ou pra *investir*?");
   });
 
   it("token vazio configurado NUNCA libera (lead-direct / webhook)", async () => {

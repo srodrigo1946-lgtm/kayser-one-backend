@@ -201,6 +201,16 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "viaSdr" boolean NOT NULL DEFAULT false`);
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "viaSwat" boolean NOT NULL DEFAULT false`);
       }],
+      // Campanha SDR (02/12): os 1ºs leads ganharam "Ilha Stay" por engano — a campanha é Recreio/Barra Olímpica.
+      ["sdrSemIlhaStay", async () => {
+        await this.dataSource.query(
+          `UPDATE leads SET empreendimento = NULL, "propertyId" = NULL,
+                  observacoes = CASE WHEN COALESCE(observacoes, '') LIKE '%Interesse:%' THEN observacoes
+                                     ELSE concat_ws(E'\n', '📋 Respostas do formulário:', 'Interesse: comprar apartamento no Recreio e na Barra Olímpica',
+                                                    NULLIF(replace(COALESCE(observacoes, ''), '📋 Respostas do formulário:' || E'\n', ''), '')) END
+            WHERE source = 'formulario_meta' AND campanha ~* '\\msdr\\M' AND empreendimento ILIKE 'ilha stay%' AND "createdAt" < '2026-12-03'`
+        );
+      }],
     ];
     for (const [name, run] of steps) {
       try {
