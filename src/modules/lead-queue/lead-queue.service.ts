@@ -685,14 +685,21 @@ export class LeadQueueService {
    * Diretor tira o lead da SDR/SWAT e manda pra fila normal (02/12: leads do Ilha Stay caíram na SDR):
    * encerra a vez aberta (com a IA ou com o SDR), tira o selo e distribui no plantão normal.
    */
-  async moverParaFilaNormal(leadId: string): Promise<{ status: string; assignedToId?: string }> {
+  async moverParaFilaNormal(leadId: string, corretorId?: string): Promise<{ status: string; assignedToId?: string }> {
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
+    if (!lead) throw new NotFoundException("Lead não encontrado.");
     await this.leadsRepo.update(leadId, { sdr: false, swat: false } as any);
-    // Já está com um corretor: fica com o MESMO corretor (Rodrigo 02/12), só deixa de ser SDR/SWAT.
-    const comCorretor = await this.assignRepo.findOne({ where: { leadId, status: "pendente" } as any });
-    if (comCorretor?.assignedToId) {
-      Object.assign(comCorretor, { status: "atendido", sdr: false, swat: false });
-      await this.assignRepo.save(comCorretor);
-      return { status: "mantido", assignedToId: comCorretor.assignedToId };
+    // Já está com um corretor (dono do lead que não é o Diretor, ou o informado): fica com o MESMO
+    // corretor (Rodrigo 02/12) — só deixa de ser SDR/SWAT e a vez aberta na fila é encerrada.
+    const donoAtual = corretorId || lead.responsavelId;
+    const dono = donoAtual ? await this.usersRepo.findOne({ where: { id: donoAtual } }) : null;
+    if (dono && dono.role !== UserRole.DIRETOR) {
+      await this.assignRepo.update({ leadId, status: In(["pendente", "aguardando"]) } as any, { status: "atendido", sdr: false, swat: false } as any);
+      if (lead.responsavelId !== dono.id) {
+        await this.leadsRepo.update(leadId, { responsavelId: dono.id } as any);
+        await this.convRepo.update({ leadId } as any, { assignedToId: dono.id } as any);
+      }
+      return { status: "mantido", assignedToId: dono.id };
     }
     // Ainda sem corretor (com a IA / esperando): entra no rodízio normal do plantão.
     await this.assignRepo.update({ leadId, status: "aguardando" } as any, { status: "expirado" } as any);

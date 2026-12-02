@@ -17,6 +17,11 @@ class IdsSdrDto {
   @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) ids!: string[];
 }
 
+class FilaNormalDto {
+  // Opcional: devolve pra este corretor (ex.: o que já atendia o lead).
+  @IsOptional() @IsString() corretorId?: string;
+}
+
 class DistribuirDto {
   // true = fila SWAT (só os SWAT de plantão); vazio = fila normal.
   @IsOptional() @IsBoolean() swat?: boolean;
@@ -91,8 +96,8 @@ export class LeadQueueController {
   @Post("fila-normal/:leadId")
   @UseGuards(DiretorGuard)
   @ApiOperation({ summary: "Tira o lead da SDR/SWAT e joga na fila normal do plantão (somente Diretor)" })
-  filaNormal(@Param("leadId") leadId: string) {
-    return this.queue.moverParaFilaNormal(leadId);
+  filaNormal(@Param("leadId") leadId: string, @Body() dto: FilaNormalDto) {
+    return this.queue.moverParaFilaNormal(leadId, dto?.corretorId);
   }
 
   @Post("planilha/:importId/sdr")

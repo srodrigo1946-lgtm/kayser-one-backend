@@ -95,18 +95,28 @@ describe("Fila SWAT (11/11)", () => {
   });
 
   it("Diretor passa lead da SDR pra fila normal: com corretor → fica com o MESMO; sem → rodízio normal (02/12)", async () => {
-    const aberta: any = { leadId: "L1", conversationId: "c1", status: "pendente", assignedToId: "S3", sdr: true };
-    const m = make({ ...base(), sdrMemberIds: ["S3"] }, [aberta], ["A"]);
+    // Lead já "em atendimento" com o corretor S3 (sem vez aberta na fila): continua com o S3.
+    const m = make({ ...base(), sdrMemberIds: ["S3"] }, [], ["A"], { id: "L1", status: "em_atendimento", responsavelId: "S3" });
+    (m.svc as any).usersRepo.findOne = jest.fn(async () => ({ id: "S3", role: "corretor" }));
+    const assignUpd = jest.fn(async () => ({}));
+    (m.svc as any).assignRepo.update = assignUpd;
     const leadUpd = jest.fn(async () => ({}));
     (m.svc as any).leadsRepo.update = leadUpd;
     const dist = jest.fn(async () => ({ status: "distribuido" }));
     (m.svc as any).distribuirLeadManual = dist;
     expect(await m.svc.moverParaFilaNormal("L1")).toEqual({ status: "mantido", assignedToId: "S3" });
-    expect(aberta).toMatchObject({ status: "atendido", sdr: false, assignedToId: "S3" });
+    expect((assignUpd.mock.calls[0] as any)[1]).toMatchObject({ status: "atendido", sdr: false });
     expect(leadUpd).toHaveBeenCalledWith("L1", { sdr: false, swat: false });
     expect(dist).not.toHaveBeenCalled();
+    // Informando o corretor: devolve pra ele (lead e conversa).
+    const convUpd = jest.fn(async () => ({}));
+    (m.svc as any).convRepo.update = convUpd;
+    (m.svc as any).usersRepo.findOne = jest.fn(async () => ({ id: "M1", role: "corretor" }));
+    expect(await m.svc.moverParaFilaNormal("L1", "M1")).toEqual({ status: "mantido", assignedToId: "M1" });
+    expect(leadUpd).toHaveBeenCalledWith("L1", { responsavelId: "M1" });
+    expect(convUpd).toHaveBeenCalled();
     // Sem corretor ainda (com a IA): vai pro rodízio normal.
-    const v = make(base(), [{ leadId: "L2", status: "aguardando", assignedToId: "", sdr: true }], ["A"]);
+    const v = make(base(), [{ leadId: "L2", status: "aguardando", assignedToId: "", sdr: true }], ["A"], { id: "L2", status: "novo_lead" });
     (v.svc as any).assignRepo.update = jest.fn(async () => ({}));
     (v.svc as any).leadsRepo.update = jest.fn(async () => ({}));
     (v.svc as any).distribuirLeadManual = dist;
