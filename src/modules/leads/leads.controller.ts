@@ -26,6 +26,10 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString } from "class-validator";
 
+class RecuperarLeadDto {
+  @IsString() busca: string;
+}
+
 class DestinoPlanilhaDto {
   @IsIn(["nenhuma", "equipe", "sdr", "swat"]) destino: "nenhuma" | "equipe" | "sdr" | "swat";
 }
@@ -175,6 +179,14 @@ export class LeadsController {
   @ApiOperation({ summary: "Mandar uma planilha já subida para a Fila da Equipe de quem subiu" })
   mandarImportacaoParaFila(@Param("importId", ParseUUIDPipe) importId: string, @Request() req: any) {
     return this.leadsService.mandarImportacaoParaFila(importId, req.user);
+  }
+
+  @Post("recuperar")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Recupera lead excluído por engano (pela conversa que ficou) — só Diretor" })
+  recuperar(@Body() dto: RecuperarLeadDto, @Request() req: any) {
+    return this.leadsService.recuperarExcluido(dto.busca, req.user);
   }
 
   @Post("import/:importId/destino")

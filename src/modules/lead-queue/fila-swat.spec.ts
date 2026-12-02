@@ -94,6 +94,26 @@ describe("Fila SWAT (11/11)", () => {
     expect(Math.round((new Date(a!.dueAt).getTime() - Date.now()) / 60_000)).toBe(SWAT_SLA_MIN);
   });
 
+  it("Diretor passa lead da SDR pra fila normal: com corretor → fica com o MESMO; sem → rodízio normal (02/12)", async () => {
+    const aberta: any = { leadId: "L1", conversationId: "c1", status: "pendente", assignedToId: "S3", sdr: true };
+    const m = make({ ...base(), sdrMemberIds: ["S3"] }, [aberta], ["A"]);
+    const leadUpd = jest.fn(async () => ({}));
+    (m.svc as any).leadsRepo.update = leadUpd;
+    const dist = jest.fn(async () => ({ status: "distribuido" }));
+    (m.svc as any).distribuirLeadManual = dist;
+    expect(await m.svc.moverParaFilaNormal("L1")).toEqual({ status: "mantido", assignedToId: "S3" });
+    expect(aberta).toMatchObject({ status: "atendido", sdr: false, assignedToId: "S3" });
+    expect(leadUpd).toHaveBeenCalledWith("L1", { sdr: false, swat: false });
+    expect(dist).not.toHaveBeenCalled();
+    // Sem corretor ainda (com a IA): vai pro rodízio normal.
+    const v = make(base(), [{ leadId: "L2", status: "aguardando", assignedToId: "", sdr: true }], ["A"]);
+    (v.svc as any).assignRepo.update = jest.fn(async () => ({}));
+    (v.svc as any).leadsRepo.update = jest.fn(async () => ({}));
+    (v.svc as any).distribuirLeadManual = dist;
+    expect(await v.svc.moverParaFilaNormal("L2")).toEqual({ status: "distribuido" });
+    expect(dist).toHaveBeenCalledWith("L2", false, false);
+  });
+
   it("SDR: lead SDR com visita marcada pela IA NÃO vira SWAT", async () => {
     const m = make({ ...base(), sdrMemberIds: ["S3"] }, [{ conversationId: "c1", leadId: "L1", status: "aguardando", assignedToId: "", sdr: true }], ["S1"]);
     expect(await m.svc.promoverSwat("L1")).toBe(false);

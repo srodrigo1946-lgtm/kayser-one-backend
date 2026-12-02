@@ -88,6 +88,13 @@ export class LeadQueueController {
     return this.queue.distribuirLeadManual(leadId, dto?.swat === true, dto?.sdr === true);
   }
 
+  @Post("fila-normal/:leadId")
+  @UseGuards(DiretorGuard)
+  @ApiOperation({ summary: "Tira o lead da SDR/SWAT e joga na fila normal do plantão (somente Diretor)" })
+  filaNormal(@Param("leadId") leadId: string) {
+    return this.queue.moverParaFilaNormal(leadId);
+  }
+
   @Post("planilha/:importId/sdr")
   @UseGuards(DiretorGuard)
   @ApiOperation({ summary: "Manda a planilha (leads ainda com o Diretor, em Novo Lead) pra Fila SDR (somente Diretor)" })

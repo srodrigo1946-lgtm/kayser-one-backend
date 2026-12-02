@@ -73,6 +73,28 @@ describe("Permissões de leads (segurança 02/10)", () => {
     await expect(s.destinoImportacao("imp", "swat", { id: "g1", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it("recuperar lead excluído (02/12): desbloqueia o telefone, recria e devolve ao mesmo corretor", async () => {
+    const qs: { q: string; p?: any[] }[] = [];
+    const leadsRepo: any = {
+      manager: {
+        query: async (q: string, p?: any[]) => {
+          qs.push({ q, p });
+          if (q.includes("FROM conversations")) return [{ id: "cv1", contactName: "agnLdo", remoteJid: "5521999998888@s.whatsapp.net", assignedToId: "D" }];
+          if (q.includes("FROM lead_queue_assignments a")) return [{ assignedToId: "C7" }];
+          return [];
+        },
+      },
+      create: (v: any) => v,
+      save: async (v: any) => ({ ...v, id: "novo" }),
+    };
+    const s = new LeadsService(leadsRepo, {} as any, {} as any, {} as any, { getScopeIds: async () => null } as any, { get: () => undefined } as any);
+    const r = await s.recuperarExcluido("agnLdo", { id: "D", name: "Diretor", role: UserRole.DIRETOR } as any);
+    expect(r).toEqual({ id: "novo", nome: "agnLdo", phone: "5521999998888", responsavelId: "C7" });
+    expect(qs.some((x) => x.q.startsWith("DELETE FROM leads_bloqueados"))).toBe(true);
+    expect(qs.find((x) => x.q.startsWith(`UPDATE conversations SET "leadId"`))!.p).toEqual(["novo", "C7", "cv1"]);
+    await expect(s.recuperarExcluido("ab", { id: "D", role: UserRole.DIRETOR } as any)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it("apagar planilha: gerente não apaga planilha de outro", async () => {
     const s = servico(async (q) => (q.includes("FROM lead_imports") ? [{ id: "imp", userId: "outro" }] : []), ["g1"]);
     await expect(s.apagarImportacao("imp", { id: "g1", name: "G", role: UserRole.GERENTE } as any)).rejects.toBeInstanceOf(ForbiddenException);

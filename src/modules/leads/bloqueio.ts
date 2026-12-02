@@ -24,6 +24,12 @@ export async function bloquearTelefones(m: EntityManager, ...fones: (string | nu
   }
 }
 
+/** Lead recuperado (excluído por engano): o telefone volta a valer. */
+export async function desbloquearTelefones(m: EntityManager, ...fones: (string | null | undefined)[]) {
+  const tels = variantesTelefone(...fones);
+  if (tels.length) await m.query(`DELETE FROM leads_bloqueados WHERE phone = ANY($1)`, [tels]);
+}
+
 export async function telefoneBloqueado(m: EntityManager, ...fones: (string | null | undefined)[]): Promise<boolean> {
   const tels = variantesTelefone(...fones);
   if (!tels.length) return false;

@@ -681,6 +681,24 @@ export class LeadQueueService {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando", sdr: true } as any })) > 0;
   }
 
+  /**
+   * Diretor tira o lead da SDR/SWAT e manda pra fila normal (02/12: leads do Ilha Stay caíram na SDR):
+   * encerra a vez aberta (com a IA ou com o SDR), tira o selo e distribui no plantão normal.
+   */
+  async moverParaFilaNormal(leadId: string): Promise<{ status: string; assignedToId?: string }> {
+    await this.leadsRepo.update(leadId, { sdr: false, swat: false } as any);
+    // Já está com um corretor: fica com o MESMO corretor (Rodrigo 02/12), só deixa de ser SDR/SWAT.
+    const comCorretor = await this.assignRepo.findOne({ where: { leadId, status: "pendente" } as any });
+    if (comCorretor?.assignedToId) {
+      Object.assign(comCorretor, { status: "atendido", sdr: false, swat: false });
+      await this.assignRepo.save(comCorretor);
+      return { status: "mantido", assignedToId: comCorretor.assignedToId };
+    }
+    // Ainda sem corretor (com a IA / esperando): entra no rodízio normal do plantão.
+    await this.assignRepo.update({ leadId, status: "aguardando" } as any, { status: "expirado" } as any);
+    return this.distribuirLeadManual(leadId, false, false);
+  }
+
   /** Cliente SDR pediu corretor/simulação (gatilho, 02/12): acaba a vez da IA — o próximo minuto já passa pro SDR. */
   async liberarSdrAgora(conversationId: string): Promise<void> {
     await this.assignRepo.update({ conversationId, status: "aguardando", sdr: true } as any, { agendadoPara: new Date() } as any);

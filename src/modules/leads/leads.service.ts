@@ -1,7 +1,7 @@
 import { Injectable, Logger, NotFoundException, ForbiddenException, ConflictException, BadRequestException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { detectarEmpreendimento } from "../knowledge/knowledge.service";
-import { bloquearTelefones } from "./bloqueio";
+import { bloquearTelefones, desbloquearTelefones } from "./bloqueio";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
 import { Repository, Like, In, FindOptionsWhere, MoreThan, IsNull } from "typeorm";
@@ -486,6 +486,52 @@ export class LeadsService {
     );
     await this.leadsRepo.remove(lead);
     return { message: "Lead removido." };
+  }
+
+  /**
+   * Recupera lead EXCLUÍDO por engano (Rodrigo 02/12): a conversa ficou (sem lead). Tira o bloqueio
+   * do telefone, recria o lead pelo nome/telefone da conversa e devolve ao MESMO corretor que estava
+   * com ele (última atribuição da fila), como lead normal (sem SDR). Só o Diretor.
+   */
+  async recuperarExcluido(busca: string, user: User) {
+    const termo = (busca || "").trim();
+    if (termo.length < 3) throw new BadRequestException("Digite pelo menos 3 letras do nome ou o telefone.");
+    const m = this.leadsRepo.manager;
+    const digitos = termo.replace(/\D/g, "");
+    const convs: any[] = await m.query(
+      `SELECT id, "contactName", "remoteJid", "assignedToId" FROM conversations
+        WHERE "leadId" IS NULL AND ("contactName" ILIKE $1 OR ($2 <> '' AND "remoteJid" LIKE $3))
+        ORDER BY "updatedAt" DESC LIMIT 3`,
+      [`%${termo}%`, digitos.length >= 8 ? digitos : "", `%${digitos}%`]
+    );
+    if (!convs.length) throw new NotFoundException(`Não achei conversa sem lead com "${termo}".`);
+    if (convs.length > 1) throw new BadRequestException(`Achei ${convs.length} conversas com "${termo}" — mande o telefone.`);
+    const c = convs[0];
+    const phone = String(c.remoteJid || "").split("@")[0].replace(/\D/g, "");
+    await desbloquearTelefones(m, phone);
+    const ult: any[] = await m.query(
+      `SELECT a."assignedToId" FROM lead_queue_assignments a JOIN users u ON u.id::text = a."assignedToId"
+        WHERE a."conversationId" = $1 AND a."assignedToId" <> '' ORDER BY a."assignedAt" DESC LIMIT 1`,
+      [c.id]
+    );
+    const corretor: string = ult[0]?.assignedToId || c.assignedToId || user.id;
+    const lead = await this.leadsRepo.save(
+      this.leadsRepo.create({
+        name: c.contactName || phone,
+        phone,
+        whatsapp: phone,
+        origem: "formulario_meta",
+        source: "formulario_meta",
+        responsavelId: corretor,
+        transferidoEm: new Date(),
+        observacoes: `Lead recuperado em ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} (foi excluído por engano).`,
+      } as Partial<Lead>) as Lead
+    );
+    await m.query(`UPDATE conversations SET "leadId" = $1, "assignedToId" = $2 WHERE id = $3`, [lead.id, corretor, c.id]);
+    // Vez antiga (SDR/IA) da conversa fica encerrada: o lead já tem dono.
+    await m.query(`UPDATE lead_queue_assignments SET status = 'expirado' WHERE "conversationId" = $1 AND status IN ('pendente', 'aguardando')`, [c.id]);
+    this.logger.log(`Lead recuperado por ${user.name}: ${lead.id} (${lead.name}) → ${corretor}.`);
+    return { id: lead.id, nome: lead.name, phone, responsavelId: corretor };
   }
 
   /** Coluna "só gerentes": vale em qualquer rota (Kanban, PUT /leads/:id e /status), não só no Kanban. */
