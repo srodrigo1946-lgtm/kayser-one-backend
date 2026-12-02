@@ -388,8 +388,9 @@ export class MetaFormsService {
     await this.conversations.setLead(conv.id, lead.id, dados.name);
     // Formulário "SWAT" → só a fila SWAT (Rodrigo 11/11).
     const swat = /swat/i.test(dados.formulario || "");
-    // Os outros formulários → Fila SDR (Rodrigo 30/11); sem SDR de plantão, esperam um SDR (nunca a fila normal).
-    const atribuicao = await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: lead.id, swat, sdr: !swat });
+    // Só formulário com "SDR" no nome → Fila SDR (Rodrigo 02/12: "não trata Ilha Stay como SDR, fila diferente").
+    // Os outros (ex.: Ilha stay lead) → fila normal do plantão.
+    const atribuicao = await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: lead.id, swat, sdr: !swat && sdrCampanha });
     this.logger.log(`Formulário Meta → lead ${lead.id} (${dados.name}) criado e enfileirado.`);
     // Pedido do Rodrigo: entrou lead do formulário → o Kayser já chama no WhatsApp.
     // Em lote (puxar do Facebook) NÃO dispara aqui: o contatarPendentes manda aos poucos.

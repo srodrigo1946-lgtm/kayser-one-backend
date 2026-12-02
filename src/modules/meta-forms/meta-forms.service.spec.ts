@@ -100,6 +100,11 @@ describe("MetaFormsService", () => {
     expect(sdr).toContain("comprar seu apartamento no *Recreio* e na *Barra Olímpica*");
     expect(sdr).not.toContain("Ilha");
     expect(sdr).toContain("*morar* ou pra *investir*?");
+    // Só form com "SDR" no nome vai pra Fila SDR; Ilha Stay é fila normal (02/12).
+    const { ehFormSdr } = require("./meta-forms.service");
+    expect(ehFormSdr("SDR 4")).toBe(true);
+    expect(ehFormSdr("Ilha stay lead")).toBe(false);
+    expect(ehFormSdr("Vitrine - Geral")).toBe(false);
   });
 
   it("token vazio configurado NUNCA libera (lead-direct / webhook)", async () => {
