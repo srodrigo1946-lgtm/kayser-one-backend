@@ -103,6 +103,9 @@ describe("MetaFormsService", () => {
     // Só form com "SDR" no nome vai pra Fila SDR; Ilha Stay é fila normal (02/12).
     const { ehFormSdr } = require("./meta-forms.service");
     expect(ehFormSdr("SDR 4")).toBe(true);
+    expect(ehFormSdr("SDR4")).toBe(true);
+    expect(ehFormSdr("Recreio_SDR_dez")).toBe(true);
+    expect(ehFormSdr("leadsdr")).toBe(true);
     expect(ehFormSdr("Ilha stay lead")).toBe(false);
     expect(ehFormSdr("Vitrine - Geral")).toBe(false);
   });

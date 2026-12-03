@@ -63,7 +63,8 @@ export function telefoneWhatsapp(phone: string): string {
  * Campanha SDR (Rodrigo 02/12): não cita empreendimento — o cliente se cadastrou pra saber
  * como comprar apartamento no Recreio e na Barra Olímpica. Formulário com "SDR" no nome.
  */
-export const ehFormSdr = (nome?: string | null) => /\bsdr\b/i.test(nome || "");
+// "SDR" em qualquer parte do nome (SDR 4, SDR4, SDR_Recreio...) — Rodrigo 03/12: "todos os formulários SDR vão pra fila SDR".
+export const ehFormSdr = (nome?: string | null) => /sdr/i.test(nome || "");
 const SDR_INTERESSE = "comprar apartamento no Recreio e na Barra Olímpica";
 const SDR_INTERESSE_MSG = "como comprar seu apartamento no *Recreio* e na *Barra Olímpica*";
 
@@ -270,7 +271,7 @@ export class MetaFormsService {
       try {
         const dados = await this.fetchLead(leadgenId);
         // "SDR" no nome também entra sozinho (Rodrigo 02/12: campanha SDR) → cai na Fila SDR.
-        const entraSozinho = /swat|\bsdr\b/i.test(dados?.formulario || "");
+        const entraSozinho = /swat/i.test(dados?.formulario || "") || ehFormSdr(dados?.formulario);
         // Confere com o form_id REAL (Graph API): evento sem form_id não fura o filtro.
         if (!entraSozinho && dados?.formId && permitidos.length && !permitidos.includes(dados.formId)) {
           this.logger.log(`Formulário ${dados.formId} fora da lista — lead ${leadgenId} ignorado.`);
