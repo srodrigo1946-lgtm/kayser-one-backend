@@ -7,7 +7,7 @@ import { ConfigService } from "@nestjs/config";
 import axios from "axios";
 import { timingSafeEqual } from "crypto";
 import { Lead } from "../leads/lead.entity";
-import { ConversationsService } from "../conversations/conversations.service";
+import { ConversationsService, respostasDasObservacoes } from "../conversations/conversations.service";
 import { LeadQueueService, nomeCurto } from "../lead-queue/lead-queue.service";
 import { SettingsService } from "../settings/settings.service";
 import { Property } from "../properties/property.entity";
@@ -79,15 +79,24 @@ export function mensagemFormulario(p: {
   corretor?: string | null;
   kayser: boolean;
   sdr?: boolean;
+  /** Respostas do formulário ("Renda bruta: ...") — o que já foi respondido não é perguntado de novo (07/12). */
+  respostas?: string[];
 }): string {
   const oi = p.nome ? `Olá, ${p.nome}!` : "Olá!";
   const sobre = p.sdr ? `sobre ${SDR_INTERESSE_MSG}` : p.empreendimento ? `sobre o *${p.empreendimento}*` : "sobre o imóvel";
   if (p.corretor) {
     return `${oi} 👋 Recebemos seu cadastro ${sobre}. Você será atendido pelo nosso especialista *${p.corretor}*, que já vai falar com você por aqui. 🏡`;
   }
-  // Campanha SDR (02/12): humano, sem cardápio de opções — já puxa a 1ª pergunta (morar ou investir).
+  // Campanha SDR (02/12): humano, sem cardápio de opções — já puxa a próxima pergunta que FALTA.
   if (p.kayser && p.sdr) {
-    return `${oi} Tudo bem? 😊 Aqui é o *Kayser*, assistente virtual da equipe. Vi que você se cadastrou pra saber ${SDR_INTERESSE_MSG} — que ótimo, são duas regiões que estão valorizando muito! Me conta: você está procurando pra *morar* ou pra *investir*?`;
+    const perguntas = (p.respostas ?? []).map((r) => r.split(":")[0]);
+    const tem = (re: RegExp) => perguntas.some((q) => re.test(q));
+    const abre = `${oi} Tudo bem? 😊 Aqui é o *Kayser*, assistente virtual da equipe. Vi que você se cadastrou pra saber ${SDR_INTERESSE_MSG} — que ótimo, são duas regiões que estão valorizando muito!`;
+    const anotei = p.respostas?.length ? " Já anotei o que você respondeu no formulário 👍" : "";
+    if (!tem(/mora|investi/i)) return `${abre} Me conta: você está procurando pra *morar* ou pra *investir*?`;
+    if (!tem(/renda/i)) return `${abre}${anotei} Me conta: qual é a sua *renda bruta* familiar, mais ou menos?`;
+    if (!tem(/entrada|fgts/i)) return `${abre}${anotei} Me conta: você tem algum valor pra *entrada* (ou FGTS)?`;
+    return `${abre}${anotei} O melhor jeito de ver as condições é conhecer o decorado no nosso *stand de vendas*. Qual dia fica bom pra você?`;
   }
   if (p.kayser) {
     return `${oi} 👋 Eu sou o *Kayser*, assistente de inteligência artificial da equipe. Vi que você se cadastrou pra saber mais ${sobre} 🏡 Posso te mandar fotos, valores e condições, ou já agendar uma visita ao stand. O que prefere?`;
@@ -557,6 +566,7 @@ export class MetaFormsService {
         corretor,
         kayser: !corretor && !!s.aiAutoReply,
         sdr: ehFormSdr(lead.campanha),
+        respostas: respostasDasObservacoes(lead.observacoes),
       });
       await this.whatsapp.sendText(`user_${diretor.id}`, lead.phone, msg);
       // isAI=true: é o Kayser/sistema falando — não conta como "humano respondeu".

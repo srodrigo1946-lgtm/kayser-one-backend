@@ -512,6 +512,7 @@ export class WhatsappFlowService {
         const semEmail = conv.leadId ? !(await this.conversations.leadTemEmail(conv.leadId)) : false;
         const extra = [
           await this.extraEmpreendimentos(conv.leadId),
+          await this.jaRespondeuNoFormulario(conv.leadId),
           semEmail ? PROMPT_PEDIR_EMAIL : "",
           responderEmAudio ? PROMPT_RESPOSTA_FALADA : "",
         ]
@@ -559,6 +560,14 @@ export class WhatsappFlowService {
    * IA atende o lead de anúncio FORA do plantão: responde, qualifica e, se o cliente
    * confirmou dia/horário, grava a visita na Agenda (vai pro corretor quando o turno abrir).
    */
+  /** Rodrigo 07/12: "se preencheu o formulário, não pergunta novamente" — respostas do form vão pra IA. */
+  private async jaRespondeuNoFormulario(leadId?: string | null): Promise<string> {
+    const doForm = leadId ? await this.conversations.respostasDoFormulario(leadId).catch(() => [] as string[]) : [];
+    return doForm.length
+      ? `=== O CLIENTE JÁ RESPONDEU NO FORMULÁRIO DO ANÚNCIO — NÃO PERGUNTE ISSO DE NOVO ===\n${doForm.map((l) => `- ${l}`).join("\n")}\nUse essas respostas (comente com naturalidade) e siga pra próxima pergunta que ainda falta ou pra visita.`
+      : "";
+  }
+
   private async responderForaDoPlantao(
     conv: { id: string; leadId?: string | null },
     instanceName: string | undefined,
@@ -571,6 +580,7 @@ export class WhatsappFlowService {
 
     const history = await this.conversations.getHistoryForAi(conv.id);
     const semEmail = conv.leadId ? !(await this.conversations.leadTemEmail(conv.leadId)) : false;
+    const jaRespondeu = await this.jaRespondeuNoFormulario(conv.leadId);
     let reply: string;
     try {
       reply = paraWhatsapp(
@@ -580,6 +590,7 @@ export class WhatsappFlowService {
           [
             instrucao ?? promptForaDoPlantao((settings as any).marcaNome),
             await this.extraEmpreendimentos(conv.leadId),
+            jaRespondeu,
             semEmail ? PROMPT_PEDIR_EMAIL : "",
             clienteMandouAudio ? PROMPT_RESPOSTA_FALADA : "",
           ]

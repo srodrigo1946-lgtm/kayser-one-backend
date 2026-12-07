@@ -100,6 +100,18 @@ describe("MetaFormsService", () => {
     expect(sdr).toContain("comprar seu apartamento no *Recreio* e na *Barra Olímpica*");
     expect(sdr).not.toContain("Ilha");
     expect(sdr).toContain("*morar* ou pra *investir*?");
+    // 07/12 "se preencheu o formulário, não pergunta novamente" (caso Rosana: morar/investir e renda no form).
+    const { respostasDasObservacoes } = require("../conversations/conversations.service");
+    const obs = "📋 Respostas do formulário:\nInteresse: comprar apartamento no Recreio e na Barra Olímpica\nRenda bruta: Até R$ 3.000\nMora ou investir: Ambos\nAnúncio: SDR | SDR03 | SDR 05";
+    const resp = respostasDasObservacoes(obs);
+    expect(resp).toEqual(["Interesse: comprar apartamento no Recreio e na Barra Olímpica", "Renda bruta: Até R$ 3.000", "Mora ou investir: Ambos"]);
+    const rosana = mensagemFormulario({ nome: "Rosana", kayser: true, sdr: true, respostas: resp });
+    expect(rosana).not.toContain("*morar* ou pra *investir*");
+    expect(rosana).not.toContain("renda");
+    expect(rosana).toContain("*entrada*");
+    expect(mensagemFormulario({ nome: "R", kayser: true, sdr: true, respostas: ["Mora ou investir: Morar"] })).toContain("*renda bruta*");
+    expect(mensagemFormulario({ nome: "R", kayser: true, sdr: true, respostas: [...resp, "Valor de entrada: 20 mil"] })).toContain("*stand de vendas*");
+    expect(respostasDasObservacoes("anotação do corretor")).toEqual([]);
     // Só form com "SDR" no nome vai pra Fila SDR; Ilha Stay é fila normal (02/12).
     const { ehFormSdr } = require("./meta-forms.service");
     expect(ehFormSdr("SDR 4")).toBe(true);

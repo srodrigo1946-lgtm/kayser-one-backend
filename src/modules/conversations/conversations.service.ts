@@ -111,6 +111,20 @@ export function ehAvisoDaFila(texto?: string | null): boolean {
   return /ser[aá] atendid[oa] pelo nosso especialista/i.test(texto || "");
 }
 
+/**
+ * Linhas "Pergunta: resposta" do formulário guardadas em lead.observacoes (depois de "📋 Respostas do
+ * formulário:"). Sem a linha do Anúncio (nome interno de campanha). Rodrigo 07/12: não perguntar de novo.
+ */
+export function respostasDasObservacoes(obs?: string | null): string[] {
+  const i = (obs || "").indexOf("Respostas do formulário:");
+  if (i < 0) return [];
+  return obs!
+    .slice(i + "Respostas do formulário:".length)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => /^[^:]{2,80}:\s*\S/.test(l) && !/^an[uú]ncio:/i.test(l));
+}
+
 @Injectable()
 export class ConversationsService {
   constructor(
@@ -676,6 +690,12 @@ export class ConversationsService {
   async leadTemEmail(leadId: string): Promise<boolean> {
     const lead = await this.leadsRepo.findOne({ where: { id: leadId }, select: ["id", "email"] });
     return !!lead?.email;
+  }
+
+  /** Respostas que o cliente já deu no formulário do anúncio (lead.observacoes depois da marca 📋). */
+  async respostasDoFormulario(leadId: string): Promise<string[]> {
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId }, select: ["id", "observacoes"] });
+    return respostasDasObservacoes(lead?.observacoes);
   }
 
   /** Alguém da EQUIPE (não a IA) mandou mensagem nesta conversa nas últimas `horas`? */
