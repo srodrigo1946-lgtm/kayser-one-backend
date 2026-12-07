@@ -1,6 +1,6 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
 import * as XLSX from "xlsx";
-import { limpar } from "../investimento/tathy-relatorio";
+import { desenharFoto, embedFoto, limpar } from "../investimento/tathy-relatorio";
 
 /** Excel do time (só os corretores DESTE gerente — Rodrigo 30/11: não misturar gerentes). */
 export function montarPlanilhaTime(d: DadosTime): Buffer {
@@ -76,6 +76,7 @@ export function montarPlanilhaTime(d: DadosTime): Buffer {
  * Slides 16:9 preto e dourado (mesmo visual do relatório da Tathy).
  */
 export interface LinhaCorretor {
+  id?: string;
   nome: string;
   novos: number; // leads novos na carteira (criados na semana)
   fila: number; // recebidos pela fila do plantão
@@ -104,6 +105,8 @@ export interface DadosTime {
   mesNome?: string;
   funil?: { status: string; count: number }[];
   membros?: { nome: string; leads: number; vendas: number }[];
+  /** Fotos de perfil (Rodrigo 07/12): id → avatar; "gerente" = foto do gerente na capa. */
+  fotos?: Record<string, string | null>;
 }
 
 const ETAPA: Record<string, string> = {
@@ -123,7 +126,7 @@ const C = {
   ouro: hex("#d9ad55"),
   ouroClaro: hex("#f1d38f"),
   texto: hex("#f4ede0"),
-  cinza: hex("#a59b8a"),
+  cinza: hex("#cfc6b6"),
   verde: hex("#22c55e"),
   vermelho: hex("#ef4444"),
   ambar: hex("#f59e0b"),
@@ -240,6 +243,8 @@ export async function montarRelatorioTime(d: DadosTime): Promise<Uint8Array> {
     s.txt(`Semana de ${d.inicio} a ${d.fim} · ${cs.length} corretor(es)`, 64, 372, 16, C.cinza);
     s.txt("Fila do plantão, agendamentos, visitas, vendas e carteira de cada corretor", 64, 398, 13, C.cinza);
     s.txt("Kayser One · relatório gerado automaticamente com os dados do sistema", 64, H - 48, 12, C.ouro);
+    const fg = await embedFoto(pdf, d.fotos?.gerente);
+    if (fg) desenharFoto(s.p, fg, W - 170, 120, 180, C.ouro);
   }
 
   // 2. Resumo do time
@@ -287,9 +292,11 @@ export async function montarRelatorioTime(d: DadosTime): Promise<Uint8Array> {
       s.ret(xc - 110, chao - alt, 220, 6, cor);
       s.centro(`${i + 1}º`, xc, chao - alt + 60, 40, cor, true);
       if (c) {
-        s.centro(limpar(c.nome).split(" ").slice(0, 2).join(" "), xc, chao - alt - 46, 17, C.texto, true);
-        s.centro(`${pontos(c)} pontos`, xc, chao - alt - 22, 13, cor, true);
-        s.centro(`${c.vendas} venda · ${c.visitas} visita · ${c.agendamentos} agend.`, xc, chao - alt + 92, 10, C.cinza);
+        const foto = c.id ? await embedFoto(pdf, d.fotos?.[c.id]) : null;
+        if (foto) desenharFoto(s.p, foto, xc, chao - alt - 138, 76, cor);
+        s.centro(limpar(c.nome).split(" ").slice(0, 2).join(" "), xc, chao - alt - 42, 18, C.ouroClaro, true);
+        s.centro(`${pontos(c)} pontos`, xc, chao - alt - 18, 14, cor, true);
+        s.centro(`${c.vendas} venda · ${c.visitas} visita · ${c.agendamentos} agend.`, xc, chao - alt + 94, 12, C.texto);
       } else s.centro("—", xc, chao - alt - 30, 16, C.cinza);
     }
     if (!top.length) s.centro("Sem pontuação nesta semana.", W / 2, 140, 14, C.cinza);

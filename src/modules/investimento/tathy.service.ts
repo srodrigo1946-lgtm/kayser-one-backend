@@ -443,7 +443,14 @@ ${lidos.length ? `\nConteúdo dos links enviados:\n${lidos.join("\n\n")}` : ""}`
     const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
     const inicio = dm(sem.inicio);
     const fim = dm(sem.fim);
-    const dados = { inicio, fim, mesNome: MESES[mes - 1], semana: sem.porCanal, painel };
+    // Fotos só dos 3 do pódio (não pesa o painel da tela).
+    const top = (painel.rankingCorretores ?? []).slice(0, 3).map((r: any) => r.uid);
+    const fotos: Record<string, string | null> = {};
+    if (top.length) {
+      const rs: { id: string; avatar: string | null }[] = await this.anuncios.manager.query(`SELECT id::text AS id, avatar FROM users WHERE id::text = ANY($1)`, [top]);
+      for (const r of rs) fotos[r.id] = r.avatar;
+    }
+    const dados = { inicio, fim, mesNome: MESES[mes - 1], semana: sem.porCanal, painel, fotos };
     const pdf = await montarApresentacao(dados);
     const planilha = montarPlanilha(dados);
     return { pdf, planilha, inicio, fim, painel, semana: sem.porCanal };
@@ -619,7 +626,7 @@ ${lidos.length ? `\nConteúdo dos links enviados:\n${lidos.join("\n\n")}` : ""}`
          FROM leads l LEFT JOIN users ur ON ur.id = l."responsavelId"
          WHERE ${SO_ANUNCIO_SQL} AND l."createdAt"::date BETWEEN $1 AND $2
        )
-       SELECT u.name AS nome,
+       SELECT u.id::text AS uid, u.name AS nome,
          count(*)::int AS recebidos,
          count(*) FILTER (WHERE b.canal = 'meta')::int AS meta,
          count(*) FILTER (WHERE b.canal = 'google')::int AS google,
@@ -631,8 +638,8 @@ ${lidos.length ? `\nConteúdo dos links enviados:\n${lidos.join("\n\n")}` : ""}`
          COALESCE(round(avg(EXTRACT(EPOCH FROM now() - COALESCE(b."etapaDesde", b."createdAt")) / 86400)
            FILTER (WHERE b.status NOT IN ${FECHADOS})::numeric, 1), 0)::float AS "diasParado"
        FROM base b JOIN users u ON u.id::text = b.cid
-       GROUP BY u.name
-       ORDER BY 8 DESC, 7 DESC, 6 DESC, 2 DESC`,
+       GROUP BY u.id, u.name
+       ORDER BY 9 DESC, 8 DESC, 7 DESC, 3 DESC`,
       [ini, fim]
     );
     rankingCorretores.forEach((r, i) => {

@@ -44,7 +44,7 @@ export class RelatorioGerentesService {
       .map((g) => {
         const ids = new Set(descendantIds(todos as any, g.id));
         const corretores = ativos.filter((u) => u.role === UserRole.CORRETOR && ids.has(u.id));
-        return { id: g.id, nome: g.name.trim(), email: g.email, corretores };
+        return { id: g.id, nome: g.name.trim(), email: g.email, avatar: g.avatar, corretores };
       })
       .filter((g) => g.corretores.length > 0)
       .sort((a, b) => a.nome.localeCompare(b.nome));
@@ -76,6 +76,7 @@ export class RelatorioGerentesService {
       [de, ate, ini, fim, corretores.map((c) => c.id)]
     );
     return rows.map((r) => ({
+      id: String(r.id),
       nome: String(r.name || "").trim(),
       novos: r.novos, fila: r.fila, atendidos: r.atendidos, estourou: r.estourou, agendamentos: r.agendamentos, visitas: r.visitas,
       vendas: r.vendas, semInteresse: r.semInteresse, plantoes: r.plantoes, parados: r.parados, bolsao: r.bolsao, bolsaoPerdeu: r.bolsaoPerdeu,
@@ -125,6 +126,7 @@ export class RelatorioGerentesService {
           return { nome: c.name.trim(), leads: rs.reduce((s, r) => s + r.n, 0), vendas: rs.filter((r) => r.status === "venda_ganha").reduce((s, r) => s + r.n, 0) };
         })
         .sort((x, y) => y.leads - x.leads || x.nome.localeCompare(y.nome)),
+      fotos: Object.fromEntries([["gerente", g.avatar ?? null], ...g.corretores.map((c) => [c.id, c.avatar ?? null])]),
     };
     return { gerente: { id: g.id, nome: g.nome, email: g.email }, dados };
   }

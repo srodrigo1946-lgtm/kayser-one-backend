@@ -1,4 +1,38 @@
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb } from "pdf-lib";
+
+/** Foto de perfil (data URI ou URL) → imagem do PDF. Sem foto ou formato que o PDF não lê (webp) → null: fica como está. */
+export async function embedFoto(pdf: PDFDocument, avatar?: string | null): Promise<PDFImage | null> {
+  if (!avatar) return null;
+  try {
+    let bytes: Uint8Array;
+    const m = /^data:image\/[\w+.-]+;base64,(.+)$/s.exec(avatar);
+    if (m) bytes = Buffer.from(m[1], "base64");
+    else if (/^https?:\/\//.test(avatar)) {
+      const r = await fetch(avatar, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) return null;
+      bytes = new Uint8Array(await r.arrayBuffer());
+    } else return null;
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return await pdf.embedJpg(bytes);
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return await pdf.embedPng(bytes);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Foto quadrada recortada no centro, com moldura. (cx, topo) medidos de cima pra baixo. */
+export function desenharFoto(p: PDFPage, img: PDFImage, cx: number, topo: number, lado: number, cor: ReturnType<typeof rgb>) {
+  const H0 = p.getHeight();
+  const x = cx - lado / 2;
+  const y = H0 - topo - lado;
+  const esc = lado / Math.min(img.width, img.height);
+  const w = img.width * esc;
+  const h = img.height * esc;
+  p.pushOperators(pushGraphicsState(), rectangle(x, y, lado, lado), clip(), endPath());
+  p.drawImage(img, { x: cx - w / 2, y: y + lado / 2 - h / 2, width: w, height: h });
+  p.pushOperators(popGraphicsState());
+  p.drawRectangle({ x, y, width: lado, height: lado, borderColor: cor, borderWidth: 3 });
+}
 import * as XLSX from "xlsx";
 
 /**
@@ -120,7 +154,7 @@ const C = {
   ouro: hex("#d9ad55"),
   ouroClaro: hex("#f1d38f"),
   texto: hex("#f4ede0"),
-  cinza: hex("#a59b8a"),
+  cinza: hex("#cfc6b6"),
   meta: hex("#3b82f6"),
   google: hex("#22c55e"),
   vermelho: hex("#ef4444"),
@@ -155,6 +189,7 @@ export interface DadosRelatorio {
   mesNome: string;
   semana: Record<string, { gasto: number; leads: number; semInteresse: number }>;
   painel: any; // retorno de TathyService.painel
+  fotos?: Record<string, string | null>; // id do corretor → avatar (só o pódio)
 }
 
 class Slide {
@@ -400,18 +435,25 @@ export async function montarApresentacao(d: DadosRelatorio): Promise<Uint8Array>
     for (const [i, cx, alt, cor] of lugares) {
       const r = top[i];
       if (!r) continue;
-      s.ret(cx - 70, base - alt, 140, alt, cor);
-      s.ret(cx - 70, base - alt, 140, 6, C.texto);
+      s.ret(cx - 80, base - alt, 160, alt, cor);
+      s.ret(cx - 80, base - alt, 160, 6, C.texto);
       const lugar = `${i + 1}º`;
-      s.txt(lugar, cx - s.largura(lugar, 40, true) / 2, base - alt + 56, 40, C.fundo, true);
-      if (i === 0) s.trofeu(cx, base - alt - 150, 70);
+      s.txt(lugar, cx - s.largura(lugar, 44, true) / 2, base - alt + 58, 44, C.fundo, true);
+      // Foto do corretor (Rodrigo 07/12); sem foto fica troféu/medalha como antes.
+      const foto = await embedFoto(pdf, d.fotos?.[r.uid]);
+      if (foto) {
+        desenharFoto(s.p, foto, cx, base - alt - 140, 76, cor);
+        if (i === 0) s.trofeu(cx + 52, base - alt - 150, 34);
+        else s.medalha(cx + 38, base - alt - 140, 13, cor, i + 1);
+      } else if (i === 0) s.trofeu(cx, base - alt - 150, 70);
       else s.medalha(cx, base - alt - 82, 16, cor, i + 1);
+      // Letras maiores e claras (Rodrigo 07/12: "mais visível").
       const nome = limpar(r.nome).split(" ").slice(0, 2).join(" ");
-      s.txt(nome, cx - s.largura(nome, 14, true) / 2, base - alt - 46, 14, C.texto, true);
+      s.txt(nome, cx - s.largura(nome, 17, true) / 2, base - alt - 46, 17, C.ouroClaro, true);
       const l1 = `${r.vendas} venda(s) · ${r.visitas} visita(s)`;
       const l2 = `${r.recebidos} leads · ${pct(r.pctAgendamento)} agendaram`;
-      s.txt(l1, cx - s.largura(l1, 10) / 2, base - alt - 28, 10, C.cinza);
-      s.txt(l2, cx - s.largura(l2, 10) / 2, base - alt - 14, 10, C.cinza);
+      s.txt(l1, cx - s.largura(l1, 12) / 2, base - alt - 28, 12, C.texto);
+      s.txt(l2, cx - s.largura(l2, 12) / 2, base - alt - 12, 12, C.texto);
     }
     if (!top.length) s.txt("Ainda sem corretores com leads de anúncio no mês.", 48, 200, 14, C.cinza);
     s.txt("Critério: vendas, depois visitas, depois agendamentos, depois leads recebidos.", 48, 524, 10, C.cinza);
