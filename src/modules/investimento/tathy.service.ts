@@ -49,7 +49,8 @@ export async function lerLink(url: string): Promise<string> {
 }
 import { InvestimentoService } from "./investimento.service";
 import { SettingsService } from "../settings/settings.service";
-import { brl as brlOuTraco, montarApresentacao, montarPlanilha } from "./tathy-relatorio";
+import { brl as brlOuTraco, lerFoto, montarApresentacao, montarPlanilha } from "./tathy-relatorio";
+import { StorageService } from "../storage/storage.service";
 
 const GRAPH = "https://graph.facebook.com/v26.0";
 
@@ -176,7 +177,8 @@ export class TathyService {
     private readonly ai: AiService,
     private readonly investimento: InvestimentoService,
     private readonly settings: SettingsService,
-    private readonly config: ConfigService
+    private readonly config: ConfigService,
+    private readonly storage: StorageService
   ) {}
 
   private async gravar(linhas: Partial<AnuncioDia>[]) {
@@ -445,10 +447,10 @@ ${lidos.length ? `\nConteúdo dos links enviados:\n${lidos.join("\n\n")}` : ""}`
     const fim = dm(sem.fim);
     // Fotos só dos 3 do pódio (não pesa o painel da tela).
     const top = (painel.rankingCorretores ?? []).slice(0, 3).map((r: any) => r.uid);
-    const fotos: Record<string, string | null> = {};
+    const fotos: Record<string, Uint8Array | null> = {};
     if (top.length) {
       const rs: { id: string; avatar: string | null }[] = await this.anuncios.manager.query(`SELECT id::text AS id, avatar FROM users WHERE id::text = ANY($1)`, [top]);
-      for (const r of rs) fotos[r.id] = r.avatar;
+      for (const r of rs) fotos[r.id] = await lerFoto(this.storage, r.avatar);
     }
     const dados = { inicio, fim, mesNome: MESES[mes - 1], semana: sem.porCanal, painel, fotos };
     const pdf = await montarApresentacao(dados);

@@ -34,12 +34,15 @@ describe("Relatório da Tathy", () => {
     expect((await PDFDocument.load(pdf)).getPageCount()).toBe(11);
   });
   it("pódio com foto do corretor (07/12): PNG entra; sem foto ou formato estranho fica como antes", async () => {
-    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
     const { PDFDocument } = await import("pdf-lib");
-    const { embedFoto } = await import("./tathy-relatorio");
+    const { embedFoto, lerFoto } = await import("./tathy-relatorio");
+    // Foto no R2 ("avatars/..."), como em produção.
+    const r2 = { getObject: async (k: string) => (k === "avatars/u1.png" ? { buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64") } : null) };
+    const png = await lerFoto(r2, "avatars/u1.png");
     const doc = await PDFDocument.create();
     expect(await embedFoto(doc, png)).not.toBeNull();
-    expect(await embedFoto(doc, "data:image/webp;base64,UklGRg==")).toBeNull();
+    expect(await embedFoto(doc, await lerFoto(r2, "data:image/webp;base64,UklGRg=="))).toBeNull();
+    expect(await embedFoto(doc, await lerFoto(r2, "avatars/sumiu.png"))).toBeNull();
     expect(await embedFoto(doc, null)).toBeNull();
     const comFoto = { ...dados, painel: { ...painel, rankingCorretores: [{ ...painel.rankingCorretores[0], uid: "u1" }] }, fotos: { u1: png } };
     const pdf = await montarApresentacao(comFoto);

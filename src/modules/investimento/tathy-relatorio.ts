@@ -1,17 +1,25 @@
 import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb } from "pdf-lib";
 
-/** Foto de perfil (data URI ou URL) → imagem do PDF. Sem foto ou formato que o PDF não lê (webp) → null: fica como está. */
-export async function embedFoto(pdf: PDFDocument, avatar?: string | null): Promise<PDFImage | null> {
+/** Bytes da foto de perfil: data URI, URL ou chave do armazenamento (R2, "avatars/..."). Falhou → null. */
+export async function lerFoto(storage: { getObject(k: string): Promise<{ buffer: Buffer } | null> }, avatar?: string | null): Promise<Uint8Array | null> {
   if (!avatar) return null;
   try {
-    let bytes: Uint8Array;
     const m = /^data:image\/[\w+.-]+;base64,(.+)$/s.exec(avatar);
-    if (m) bytes = Buffer.from(m[1], "base64");
-    else if (/^https?:\/\//.test(avatar)) {
+    if (m) return Buffer.from(m[1], "base64");
+    if (/^https?:\/\//.test(avatar)) {
       const r = await fetch(avatar, { signal: AbortSignal.timeout(8000) });
-      if (!r.ok) return null;
-      bytes = new Uint8Array(await r.arrayBuffer());
-    } else return null;
+      return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    }
+    return (await storage.getObject(avatar))?.buffer ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Foto → imagem do PDF. Sem foto ou formato que o PDF não lê (webp) → null: fica como está. */
+export async function embedFoto(pdf: PDFDocument, bytes?: Uint8Array | null): Promise<PDFImage | null> {
+  if (!bytes?.length) return null;
+  try {
     if (bytes[0] === 0xff && bytes[1] === 0xd8) return await pdf.embedJpg(bytes);
     if (bytes[0] === 0x89 && bytes[1] === 0x50) return await pdf.embedPng(bytes);
     return null;
@@ -189,7 +197,7 @@ export interface DadosRelatorio {
   mesNome: string;
   semana: Record<string, { gasto: number; leads: number; semInteresse: number }>;
   painel: any; // retorno de TathyService.painel
-  fotos?: Record<string, string | null>; // id do corretor → avatar (só o pódio)
+  fotos?: Record<string, Uint8Array | null>; // id do corretor → bytes da foto (só o pódio)
 }
 
 class Slide {

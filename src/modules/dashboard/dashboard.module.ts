@@ -7,9 +7,10 @@ import { DashboardController } from "./dashboard.controller";
 import { DashboardService } from "./dashboard.service";
 import { RelatorioGerentesService } from "./relatorio-gerentes.service";
 import { UsersModule } from "../users/users.module";
+import { StorageModule } from "../storage/storage.module";
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Lead, Goal, User]), UsersModule],
+  imports: [TypeOrmModule.forFeature([Lead, Goal, User]), UsersModule, StorageModule],
   controllers: [DashboardController],
   providers: [DashboardService, RelatorioGerentesService],
 })

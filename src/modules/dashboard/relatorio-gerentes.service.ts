@@ -5,6 +5,8 @@ import { Cron } from "@nestjs/schedule";
 import { User, UserRole } from "../users/user.entity";
 import { descendantIds } from "../../common/hierarchy";
 import { hojeSP } from "../plantao/plantao.service";
+import { StorageService } from "../storage/storage.service";
+import { lerFoto } from "../investimento/tathy-relatorio";
 import { DadosTime, LinhaCorretor, leituraDoTime, montarPlanilhaTime, montarRelatorioTime, pontos, totaisDoTime } from "./relatorio-gerentes";
 
 /**
@@ -32,7 +34,10 @@ export function semanaAnterior(hoje = hojeSP()): { ini: string; fim: string } {
 export class RelatorioGerentesService {
   private readonly logger = new Logger(RelatorioGerentesService.name);
 
-  constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
+  constructor(
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly storage: StorageService
+  ) {}
 
   /** Gerentes com time de corretores + o time de cada um (só os descendentes dele). */
   async gerentes() {
@@ -126,8 +131,10 @@ export class RelatorioGerentesService {
           return { nome: c.name.trim(), leads: rs.reduce((s, r) => s + r.n, 0), vendas: rs.filter((r) => r.status === "venda_ganha").reduce((s, r) => s + r.n, 0) };
         })
         .sort((x, y) => y.leads - x.leads || x.nome.localeCompare(y.nome)),
-      fotos: Object.fromEntries([["gerente", g.avatar ?? null], ...g.corretores.map((c) => [c.id, c.avatar ?? null])]),
     };
+    // Fotos (Rodrigo 07/12): só quem tem foto vai ao armazenamento (R2).
+    dados.fotos = { gerente: await lerFoto(this.storage, g.avatar) };
+    for (const c of g.corretores) if (c.avatar) dados.fotos[c.id] = await lerFoto(this.storage, c.avatar);
     return { gerente: { id: g.id, nome: g.nome, email: g.email }, dados };
   }
 

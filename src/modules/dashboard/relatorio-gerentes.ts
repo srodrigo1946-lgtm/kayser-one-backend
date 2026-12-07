@@ -106,7 +106,7 @@ export interface DadosTime {
   funil?: { status: string; count: number }[];
   membros?: { nome: string; leads: number; vendas: number }[];
   /** Fotos de perfil (Rodrigo 07/12): id → avatar; "gerente" = foto do gerente na capa. */
-  fotos?: Record<string, string | null>;
+  fotos?: Record<string, Uint8Array | null>;
 }
 
 const ETAPA: Record<string, string> = {
