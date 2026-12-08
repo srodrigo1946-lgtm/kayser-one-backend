@@ -300,6 +300,115 @@ export class DashboardService {
   }
 
   /**
+   * Clientes que falaram por último e ninguém respondeu (cliente → 0 resposta) há mais de
+   * `minMin` minutos, nos últimos 15 dias. Parte das conversas com mensagem recente (barato).
+   * ids = null → todos (Diretor).
+   */
+  private async semResposta(ids: string[] | null, minMin: number) {
+    const params: any[] = [minMin];
+    if (ids) params.push(ids);
+    const rows: any[] = await this.leadsRepo.query(
+      `SELECT l.id, l.name AS nome, l."responsavelId"::text AS "responsavelId", u.name AS responsavel,
+              um.content AS texto, um."createdAt" AS "desde"
+         FROM conversations c
+         JOIN leads l ON l.id = c."leadId"
+         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+         JOIN LATERAL (SELECT m.content, m.direction, m."createdAt" FROM messages m
+                        WHERE m."conversationId" = c.id ORDER BY m."createdAt" DESC LIMIT 1) um ON true
+        WHERE c."lastMessageAt" > NOW() - INTERVAL '15 days'
+          AND l.status::text NOT IN ('venda_perdida', 'venda_ganha')
+          AND um.direction = 'in' AND um."createdAt" < NOW() - ($1::int * INTERVAL '1 minute')
+          ${ids ? `AND l."responsavelId"::text = ANY($2)` : ""}
+        ORDER BY um."createdAt" ASC
+        LIMIT 500`,
+      params,
+    );
+    return rows.map((r) => ({ ...r, texto: ehAvisoDaFila(r.texto) ? "" : String(r.texto || "").slice(0, 120) }));
+  }
+
+  /**
+   * "Minha equipe hoje" (08/12): por pessoa do time — check-in do plantão, clientes esperando
+   * resposta, visitas do dia e última mensagem enviada à mão. + lista de esperando/esquecidos (24h+).
+   */
+  async equipeHoje(user: User) {
+    const scope = await this.users.getScopeIds(user);
+    const pessoas: any[] = await this.leadsRepo.query(
+      `SELECT u.id::text AS id, u.name AS nome, u.role::text AS role, (COALESCE(u.avatar, '') <> '') AS "temFoto"
+         FROM users u
+        WHERE u.active = true AND u.id::text <> $1 ${scope ? `AND u.id::text = ANY($2)` : `AND u.role::text <> 'diretor'`}
+        ORDER BY u.name`,
+      scope ? [user.id, scope] : [user.id],
+    );
+    const ids = pessoas.map((p) => p.id);
+    if (!ids.length) return { pessoas: [], esperando: [] };
+    const { dia } = iniciosSP();
+    const fim = new Date(dia.getTime() + 86_400_000);
+    const [checkins, visitas, ultimas, esperando] = await Promise.all([
+      this.leadsRepo.query(
+        `SELECT DISTINCT ON ("userId") "userId", "standNome", "saiuEm" FROM plantao_checkins
+          WHERE data = $1 AND "userId" = ANY($2) ORDER BY "userId", "createdAt" DESC`,
+        [hojeSP(), ids],
+      ),
+      this.leadsRepo.query(
+        `SELECT "userId"::text AS "userId", COUNT(*)::int AS n FROM appointments
+          WHERE status::text <> 'cancelado' AND "scheduledAt" >= $1 AND "scheduledAt" < $2 AND "userId"::text = ANY($3)
+          GROUP BY 1`,
+        [dia, fim, ids],
+      ),
+      this.leadsRepo.query(
+        `SELECT c."assignedToId"::text AS "userId", MAX(m."createdAt") AS em
+           FROM conversations c JOIN messages m ON m."conversationId" = c.id
+          WHERE c."assignedToId"::text = ANY($1) AND m.direction = 'out' AND m."isAI" = false
+            AND m."createdAt" > NOW() - INTERVAL '30 days'
+          GROUP BY 1`,
+        [ids],
+      ),
+      this.semResposta(ids, 30),
+    ]);
+    const ck = new Map<string, any>(checkins.map((c: any) => [String(c.userId), c]));
+    const vis = new Map<string, number>(visitas.map((v: any) => [v.userId, v.n]));
+    const ult = new Map<string, Date>(ultimas.map((u: any) => [u.userId, u.em]));
+    return {
+      pessoas: pessoas.map((p) => {
+        const c = ck.get(p.id);
+        return {
+          ...p,
+          plantao: c ? (c.saiuEm ? "saiu" : "no_stand") : null,
+          stand: c?.standNome ?? null,
+          esperando: esperando.filter((e) => e.responsavelId === p.id).length,
+          visitasHoje: vis.get(p.id) ?? 0,
+          ultimaMsgEm: ult.get(p.id) ?? null,
+        };
+      }),
+      esperando,
+    };
+  }
+
+  /** "Seu dia" (08/12): o que a pessoa tem pra fazer hoje — responder, follow-up vencido, visitas. */
+  async meuDia(user: User) {
+    const { dia } = iniciosSP();
+    const fim = new Date(dia.getTime() + 86_400_000);
+    const base = { responsavelId: user.id };
+    const [responder, [followups, followupsTotal], visitas] = await Promise.all([
+      this.semResposta([user.id], 0),
+      this.leadsRepo.findAndCount({ where: semContatoWhere(base, 3), order: { lastContactAt: "ASC" }, take: 10 }),
+      this.leadsRepo.query(
+        `SELECT a.id, a.title, a."scheduledAt", a.location, l.id AS "leadId", l.name AS lead
+           FROM appointments a LEFT JOIN leads l ON l.id = a."leadId"
+          WHERE a."userId"::text = $1 AND a.status::text = 'agendado' AND a."scheduledAt" >= $2 AND a."scheduledAt" < $3
+          ORDER BY a."scheduledAt"`,
+        [user.id, dia, fim],
+      ),
+    ]);
+    return {
+      responder,
+      followups: followups.map((l) => ({ id: l.id, nome: l.name, status: l.status, lastContactAt: l.lastContactAt })),
+      followupsTotal,
+      visitas,
+    };
+  }
+
+  /**
    * Detalhamento por responsável no período (mês específico ou ano todo):
    * leads recebidos e vendas de cada cargo. O front calcula % conversão e custo.
    * Escopado por equipe (Diretor vê todos).

@@ -119,6 +119,20 @@ export class DashboardController {
     });
   }
 
+  @Get("equipe-hoje")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR, UserRole.SUPERINTENDENTE, UserRole.GERENTE_GERAL, UserRole.GERENTE)
+  @ApiOperation({ summary: "Minha equipe hoje: plantão, esperando resposta, visitas do dia, última mensagem e leads esquecidos" })
+  equipeHoje(@Request() req: any) {
+    return this.dashboardService.equipeHoje(req.user);
+  }
+
+  @Get("meu-dia")
+  @ApiOperation({ summary: "Seu dia: clientes pra responder, follow-ups vencidos e visitas de hoje" })
+  meuDia(@Request() req: any) {
+    return this.dashboardService.meuDia(req.user);
+  }
+
   @Get("daily")
   @ApiOperation({ summary: "Leads pagos por dia do mês (gráfico diário)" })
   daily(@Request() req: any, @Query("year") year?: string, @Query("month") month?: string) {
