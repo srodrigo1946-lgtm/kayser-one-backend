@@ -190,7 +190,8 @@ export class ConversationsService {
     }));
   }
 
-  async list(user: User) {
+  /** Lista leve (08/12): só as `limite` mais recentes (~7000 travavam o Chrome); `busca` acha as antigas. */
+  async list(user: User, busca?: string, limite = 300) {
     const qb = this.convRepo
       .createQueryBuilder("c")
       .leftJoinAndSelect("c.lead", "lead")
@@ -213,7 +214,17 @@ export class ConversationsService {
         ids: scopeIds,
       });
     }
-    const convs = await qb.getMany();
+    const termo = (busca ?? "").trim();
+    if (termo) {
+      const digitos = termo.replace(/\D/g, "");
+      qb.andWhere(
+        digitos.length >= 4
+          ? "(lead.name ILIKE :t OR c.contactName ILIKE :t OR c.remoteJid LIKE :d OR lead.phone LIKE :d)"
+          : "(lead.name ILIKE :t OR c.contactName ILIKE :t)",
+        { t: `%${termo}%`, d: `%${digitos}%` },
+      );
+    }
+    const convs = await qb.take(Math.min(Math.max(limite, 1), 2000)).getMany();
     if (user.role !== UserRole.DIRETOR) {
       // A prévia da lista também não pode mostrar o aviso da fila pros cargos.
       for (const c of convs) if (ehAvisoDaFila(c.lastMessage) || antesDaLimpeza(c, c.lastMessageAt)) (c as any).lastMessage = "";

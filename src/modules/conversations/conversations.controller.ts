@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Post, Body, Param, UseGuards, Request, Res } from "@nestjs/common";
+import { Controller, Get, Patch, Post, Body, Param, UseGuards, Request, Res, Query } from "@nestjs/common";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
@@ -16,8 +16,8 @@ export class ConversationsController {
 
   @Get()
   @ApiOperation({ summary: "Listar conversas (por hierarquia)" })
-  list(@Request() req: any) {
-    return this.conversationsService.list(req.user);
+  list(@Request() req: any, @Query("busca") busca?: string, @Query("limite") limite?: string) {
+    return this.conversationsService.list(req.user, busca, Number(limite) || 300);
   }
 
   @Get("contagem")
