@@ -291,10 +291,33 @@ export class WhatsappFlowService {
   }
 
   /**
+   * Mensagens do MESMO cliente são processadas uma de cada vez (Rodrigo 08/12: duas mensagens
+   * chegaram juntas e viraram 2 conversas + 2 leads "Branco" com 2 corretores).
+   * ponytail: trava em memória — vale com 1 instância do backend (Railway hoje); com várias, usar pg_advisory_lock.
+   */
+  private filaPorContato = new Map<string, Promise<unknown>>();
+  async handleInbound(payload: any) {
+    let chave: string | undefined;
+    try {
+      chave = this.parseEvolutionMessage(payload)?.remoteJid;
+    } catch {
+      chave = undefined;
+    }
+    if (!chave) return this.processarInbound(payload);
+    const vez = (this.filaPorContato.get(chave) ?? Promise.resolve()).catch(() => null).then(() => this.processarInbound(payload));
+    this.filaPorContato.set(chave, vez);
+    try {
+      return await vez;
+    } finally {
+      if (this.filaPorContato.get(chave) === vez) this.filaPorContato.delete(chave);
+    }
+  }
+
+  /**
    * Processa um evento de mensagem recebida da Evolution API.
    * Persiste a mensagem e, se a resposta automática estiver ligada, gera e envia a resposta da IA.
    */
-  async handleInbound(payload: any) {
+  private async processarInbound(payload: any) {
     try {
       const parsed = this.parseEvolutionMessage(payload);
       if (!parsed) return { ignored: true };

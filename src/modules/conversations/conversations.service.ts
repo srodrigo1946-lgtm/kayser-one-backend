@@ -600,6 +600,16 @@ export class ConversationsService {
     const conv = await this.convRepo.findOne({ where: { id: conversationId } });
     if (!conv) return undefined;
     const numero = (conv.remoteJid ?? "").replace(/\D/g, "");
+    // Já existe lead com este telefone (outra conversa, planilha, formulário)? Não duplica (Rodrigo 08/12).
+    const tels = variantesDoTelefone(numero);
+    const existente = conv.leadId
+      ? null
+      : await this.leadsRepo.findOne({ where: [{ phone: In(tels) }, { whatsapp: In(tels) }], order: { createdAt: "ASC" } });
+    if (conv.leadId || existente) {
+      const id = conv.leadId || existente!.id;
+      if (!conv.leadId) await this.convRepo.update(conv.id, { leadId: id });
+      return this.setAdOrigin(conversationId, platform, campaign, id);
+    }
     try {
       const lead = this.leadsRepo.create({
         name: conv.contactName || numero || "Contato WhatsApp",

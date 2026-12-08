@@ -210,3 +210,24 @@ describe("Gatilhos da SDR (02/12)", () => {
     }
   });
 });
+
+describe("Mensagens do mesmo cliente uma de cada vez (08/12 — 2 leads 'Branco')", () => {
+  it("duas mensagens juntas do mesmo número não rodam ao mesmo tempo; números diferentes rodam em paralelo", async () => {
+    const s: any = new WhatsappFlowService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const log: string[] = [];
+    s.processarInbound = async (p: any) => {
+      const id = `${p.data.key.remoteJid.split("@")[0]}#${p.data.message.conversation}`;
+      log.push(`ini ${id}`);
+      await new Promise((r) => setTimeout(r, 20));
+      log.push(`fim ${id}`);
+      return id;
+    };
+    const msg = (jid: string, txt: string) => ({ instance: "user_d", data: { key: { remoteJid: `${jid}@s.whatsapp.net`, fromMe: false }, message: { conversation: txt } } });
+    await Promise.all([s.handleInbound(msg("5521984013545", "a")), s.handleInbound(msg("5521984013545", "b")), s.handleInbound(msg("5521999990000", "c"))]);
+    const iA = log.indexOf("fim 5521984013545#a");
+    expect(iA).toBeGreaterThan(-1);
+    expect(iA).toBeLessThan(log.indexOf("ini 5521984013545#b")); // b só começa depois de a terminar
+    expect(log.indexOf("ini 5521999990000#c")).toBeLessThan(iA); // outro cliente não espera
+    expect(s.filaPorContato.size).toBe(0);
+  });
+});
