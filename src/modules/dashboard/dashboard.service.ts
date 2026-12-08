@@ -356,11 +356,18 @@ export class DashboardService {
         [dia, fim, ids],
       ),
       this.leadsRepo.query(
-        `SELECT c."assignedToId"::text AS "userId", MAX(m."createdAt") AS em
-           FROM conversations c JOIN messages m ON m."conversationId" = c.id
-          WHERE c."assignedToId"::text = ANY($1) AND m.direction = 'out' AND m."isAI" = false
-            AND m."createdAt" > NOW() - INTERVAL '30 days'
-          GROUP BY 1`,
+        // Mensagem enviada à mão (isAI=false) em conversa atribuída a ele OU de lead dele.
+        `SELECT x.uid AS "userId", MAX(x.em) AS em FROM (
+           SELECT c."assignedToId"::text AS uid, m."createdAt" AS em
+             FROM conversations c JOIN messages m ON m."conversationId" = c.id
+            WHERE c."assignedToId"::text = ANY($1) AND m.direction = 'out' AND m."isAI" = false
+              AND m."createdAt" > NOW() - INTERVAL '30 days'
+           UNION ALL
+           SELECT l."responsavelId"::text, m."createdAt"
+             FROM leads l JOIN conversations c ON c."leadId" = l.id JOIN messages m ON m."conversationId" = c.id
+            WHERE l."responsavelId"::text = ANY($1) AND m.direction = 'out' AND m."isAI" = false
+              AND m."createdAt" > NOW() - INTERVAL '30 days'
+         ) x GROUP BY x.uid`,
         [ids],
       ),
       this.semResposta(ids, 30),
