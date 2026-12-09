@@ -246,11 +246,13 @@ export class DocumentsService {
               MAX(COALESCE(l.name, r."clientName")) AS nome,
               MAX(COALESCE(l.whatsapp, l.phone, r."clientPhone")) AS telefone,
               MAX(u.name) AS corretor,
+              MAX(g.name) AS gerente,
               COUNT(d.id)::int AS arquivos,
               MAX(d."uploadedAt") AS "ultimoEnvio",
               MIN(r."createdAt") AS "criadaEm"
          ${FROM_PASTAS}
          LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+         LEFT JOIN users g ON g.id::text = u."managerId"::text
          LEFT JOIN documents d ON d."requestId" = r.id
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         GROUP BY 1
@@ -275,7 +277,15 @@ export class DocumentsService {
     if (!reqs.length) {
       // Cliente ainda sem nenhum documento: pasta vazia (se for da equipe).
       const lead = await this.leadNoEscopo(chave, user);
-      return { nome: lead.name, telefone: lead.whatsapp || lead.phone || "", leadId: lead.id, arquivos: [] };
+      const equipe = await this.corretorEGerente(lead.id);
+      return {
+        nome: lead.name,
+        telefone: lead.whatsapp || lead.phone || "",
+        leadId: lead.id,
+        corretor: equipe?.corretor ?? null,
+        gerente: equipe?.gerente ?? null,
+        arquivos: [],
+      };
     }
     await this.assertRequestAccess(reqs[0], user);
     const arquivos = reqs
@@ -289,7 +299,27 @@ export class DocumentsService {
         })),
       )
       .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
-    return { nome: reqs[0].clientName, telefone: reqs[0].clientPhone || "", leadId, arquivos };
+    const equipe = leadId ? await this.corretorEGerente(leadId) : null;
+    return {
+      nome: equipe?.nome || reqs[0].clientName,
+      telefone: reqs[0].clientPhone || "",
+      leadId,
+      corretor: equipe?.corretor ?? null,
+      gerente: equipe?.gerente ?? null,
+      arquivos,
+    };
+  }
+
+  /** Nome do cliente no K1 + corretor responsável + gerente dele. */
+  private async corretorEGerente(leadId: string): Promise<{ nome: string; corretor: string | null; gerente: string | null } | null> {
+    const [r] = await this.reqRepo.query(
+      `SELECT l.name AS nome, u.name AS corretor, g.name AS gerente FROM leads l
+         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+         LEFT JOIN users g ON g.id::text = u."managerId"::text
+        WHERE l.id::text = $1`,
+      [leadId],
+    );
+    return r ?? null;
   }
 
   /** Corretor sobe um documento recebido por fora (e-mail, papel) pra pasta do cliente. */
