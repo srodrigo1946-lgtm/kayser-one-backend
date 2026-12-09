@@ -35,6 +35,10 @@ export class Document {
   @Column({ nullable: true })
   contentType: string;
 
+  // sha256 do conteúdo (08/12): o mesmo arquivo não entra 2x na pasta do cliente.
+  @Column({ nullable: true })
+  hash: string;
+
   @CreateDateColumn()
   uploadedAt: Date;
 }

@@ -1,7 +1,7 @@
-import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
+import { Injectable, NotFoundException, ForbiddenException, ConflictException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
-import { randomInt } from "crypto";
+import { createHash, randomInt } from "crypto";
 import { DocumentRequest } from "./document-request.entity";
 import { Document } from "./document.entity";
 import { StorageService } from "../storage/storage.service";
@@ -170,6 +170,16 @@ export class DocumentsService {
   private async salvarArquivo(req: DocumentRequest, tipo: string, buffer: Buffer, mime: string, nomeOriginal: string) {
     // A extensão vem de fora → só letras/números (vai pra chave do R2 e pro nome no download).
     const ext = (nomeOriginal.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
+    // Mesmo arquivo já está na pasta do cliente (qualquer pedido do mesmo lead)? Não repete.
+    const hash = createHash("sha256").update(buffer).digest("hex");
+    const repetido = await this.docRepo.query(
+      `SELECT d.tipo FROM documents d JOIN document_requests r ON r.id::text = d."requestId"::text
+        WHERE d.hash = $1 AND (r.id = $2 OR ($3::text IS NOT NULL AND r."leadId"::text = $3::text)) LIMIT 1`,
+      [hash, req.id, req.leadId ?? null]
+    );
+    if (repetido.length) {
+      throw new ConflictException(`Esse arquivo já está na pasta (${tipoLabel(repetido[0].tipo).replace(/-/g, " ")}).`);
+    }
     const date = new Date().toISOString().slice(0, 10);
     const filename = `${slug(req.clientName)}_${(req.clientPhone || "").replace(/\D/g, "")}_${date}_${tipoLabel(tipo)}.${ext}`;
 
@@ -182,7 +192,7 @@ export class DocumentsService {
       fileKey = `data:${mime};base64,${buffer.toString("base64")}`;
     }
 
-    const doc = this.docRepo.create({ requestId: req.id, tipo, filename, fileKey, contentType: mime });
+    const doc = this.docRepo.create({ requestId: req.id, tipo, filename, fileKey, contentType: mime, hash });
     await this.docRepo.save(doc);
     return { ok: true, id: doc.id, filename };
   }
