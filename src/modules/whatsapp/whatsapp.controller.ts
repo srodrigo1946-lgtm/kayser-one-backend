@@ -66,6 +66,14 @@ export class WhatsappController {
     return this.flowService.editarMensagem(String(body?.messageId ?? ""), String(body?.text ?? ""), req.user);
   }
 
+  @Post("apagar-mensagem")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Diretor apaga mensagem (nossa: pra todos, inclusive o cliente; do cliente: só do K1)" })
+  apagarMensagem(@Body() body: { messageId: string }) {
+    return this.flowService.excluirMensagem(String(body?.messageId ?? ""));
+  }
+
   @Post("send-media")
   @ApiOperation({ summary: "Enviar arquivo/imagem (registra na conversa)" })
   sendMediaMessage(

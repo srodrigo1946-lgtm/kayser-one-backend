@@ -348,6 +348,21 @@ export class WhatsappService {
     }
   }
 
+  /** Apaga pra todos uma mensagem NOSSA (WhatsApp só deixa nas que nós enviamos, e por tempo limitado). */
+  async apagarParaTodos(instanceName: string, to: string, waId: string) {
+    const remoteJid = to.includes("@") ? to : `${comCodigoBrasil(to)}@s.whatsapp.net`;
+    try {
+      await axios.delete(`${this.apiUrl}/chat/deleteMessageForEveryone/${instanceName}`, {
+        headers: this.headers,
+        data: { id: waId, remoteJid, fromMe: true },
+      });
+      this.logger.log(`Mensagem ${waId} apagada pra todos via ${instanceName}`);
+    } catch (err: any) {
+      this.logger.error(`Evolution /deleteMessageForEveryone falhou (${instanceName}): ${err?.response?.status ?? ""} ${JSON.stringify(err?.response?.data ?? err?.message).slice(0, 300)}`);
+      throw erroEvolution(err, instanceName);
+    }
+  }
+
   /** Mensagem antiga sem id guardado: procura no WhatsApp a nossa última com esse texto. */
   async acharIdEnviada(instanceName: string, to: string, text: string): Promise<string | null> {
     const remoteJid = to.includes("@") ? to : `${comCodigoBrasil(to)}@s.whatsapp.net`;

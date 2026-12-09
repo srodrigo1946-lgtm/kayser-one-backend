@@ -744,6 +744,29 @@ export class WhatsappFlowService {
   }
 
   /**
+   * Diretor apaga uma mensagem (09/12). Nossa (enviada) → apaga também no WhatsApp do cliente.
+   * Do cliente → o WhatsApp não deixa apagar no celular dele; some só do K1.
+   */
+  async excluirMensagem(messageId: string) {
+    const { msg, conv } = await this.conversations.mensagemComConversa(messageId);
+    let noWhatsapp = false;
+    if (msg.direction === "out") {
+      const central = await this.conversations.diretorCentralId();
+      const instancia = `user_${conv.instanceOwnerId || central}`;
+      const waId = msg.waId || (msg.content ? await this.whatsapp.acharIdEnviada(instancia, conv.remoteJid, msg.content) : null);
+      if (!waId) throw new BadRequestException("Não achei essa mensagem no WhatsApp do cliente — nada foi apagado.");
+      try {
+        await this.whatsapp.apagarParaTodos(instancia, conv.remoteJid, waId);
+      } catch {
+        throw new BadRequestException("O WhatsApp não deixou apagar pra todos (mensagem antiga demais?) — nada foi apagado.");
+      }
+      noWhatsapp = true;
+    }
+    await this.conversations.excluirMensagem(msg.id);
+    return { ok: true, noWhatsapp };
+  }
+
+  /**
    * Envio manual de ARQUIVO (imagem, PDF, Excel...) pelo cargo: registra na conversa
    * (a mídia vai pro R2/banco via addMessage) e envia pelo número dono da conversa.
    */

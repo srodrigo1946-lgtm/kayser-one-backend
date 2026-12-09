@@ -875,6 +875,26 @@ export class ConversationsService {
     await this.msgRepo.update(messageId, { editadaEm: new Date() } as any);
   }
 
+  async mensagemComConversa(messageId: string) {
+    const msg = await this.msgRepo.findOne({ where: { id: messageId } });
+    if (!msg) throw new NotFoundException("Mensagem não encontrada.");
+    const conv = await this.convRepo.findOne({ where: { id: msg.conversationId } });
+    if (!conv) throw new NotFoundException("Conversa não encontrada.");
+    return { msg, conv };
+  }
+
+  /** Apaga a mensagem do K1 (09/12) — o apagar no WhatsApp é feito antes, no flow. */
+  async excluirMensagem(messageId: string) {
+    const msg = await this.msgRepo.findOne({ where: { id: messageId } });
+    if (!msg) throw new NotFoundException("Mensagem não encontrada.");
+    await this.msgRepo.delete(messageId);
+    if (msg.mediaKey && !msg.mediaKey.startsWith("data:")) await this.storage.remove(msg.mediaKey).catch(() => undefined);
+    // Prévia da lista de conversas passa a ser a última que sobrou.
+    const ultima = await this.msgRepo.findOne({ where: { conversationId: msg.conversationId }, order: { createdAt: "DESC" } });
+    await this.convRepo.update(msg.conversationId, { lastMessage: ultima?.content ?? "" });
+    return { ok: true };
+  }
+
   /** Troca o texto de uma mensagem (ex.: "🎤 Áudio" → transcrição) e a prévia da conversa. */
   async updateMessageContent(messageId: string, content: string) {
     const msg = await this.msgRepo.findOne({ where: { id: messageId } });
