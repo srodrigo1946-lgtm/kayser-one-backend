@@ -9,6 +9,8 @@ import {
   UploadedFile,
   UseInterceptors,
   Res,
+  Query,
+  Delete,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ConfigService } from "@nestjs/config";
@@ -30,6 +32,10 @@ class CreateRequestDto {
   @IsOptional() @IsString() perfil?: string;
   @IsOptional() @IsString() estadoCivil?: string;
   @IsOptional() @IsBoolean() declaraIR?: boolean;
+}
+
+class TipoDto {
+  @IsOptional() @IsString() tipo?: string;
 }
 
 @ApiTags("Documentos")
@@ -77,6 +83,61 @@ export class DocumentsController {
     res.setHeader("Content-Type", f.contentType);
     res.setHeader("Content-Disposition", `attachment; filename="${f.filename}"`);
     res.send(f.buffer);
+  }
+
+  // ---------------- Aba Documentos (08/12) ----------------
+
+  @Get("documents/pastas")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Pastas de documentos por cliente (busca, corretor, mes=AAAA-MM, ordem=nome|recente)" })
+  pastas(
+    @Request() req: any,
+    @Query("busca") busca?: string,
+    @Query("corretor") corretor?: string,
+    @Query("mes") mes?: string,
+    @Query("ordem") ordem?: string,
+  ) {
+    return this.service.listarPastas(req.user, { busca, corretor, mes, ordem });
+  }
+
+  @Get("documents/pasta/:chave")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Arquivos da pasta de um cliente (chave = leadId)" })
+  pasta(@Param("chave") chave: string, @Request() req: any) {
+    return this.service.abrirPasta(chave, req.user);
+  }
+
+  @Post("documents/lead/:leadId/upload")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 20 * 1024 * 1024 } }))
+  @ApiOperation({ summary: "Corretor envia um documento para a pasta do cliente" })
+  enviarParaLead(
+    @Param("leadId") leadId: string,
+    @Body("tipo") tipo: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Request() req: any,
+  ) {
+    return this.service.enviarParaLead(leadId, tipo, file, req.user);
+  }
+
+  @Post("documents/da-mensagem/:messageId")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Salva o arquivo/foto de uma mensagem do WhatsApp na pasta do cliente" })
+  daMensagem(@Param("messageId") messageId: string, @Body() dto: TipoDto, @Request() req: any) {
+    return this.service.salvarDaMensagem(messageId, dto?.tipo || "outro", req.user);
+  }
+
+  @Delete("documents/file/:docId")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Excluir um documento (só Diretor)" })
+  excluir(@Param("docId") docId: string) {
+    return this.service.excluirArquivo(docId);
   }
 
   // ---------------- Organização do R2 (autenticada) ----------------

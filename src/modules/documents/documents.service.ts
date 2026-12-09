@@ -9,6 +9,7 @@ import { UsersService } from "../users/users.service";
 import { User } from "../users/user.entity";
 import { Lead } from "../leads/lead.entity";
 import { Conversation } from "../conversations/conversation.entity";
+import { Message } from "../conversations/message.entity";
 
 export interface ChecklistItem {
   key: string;
@@ -77,6 +78,7 @@ const TIPO_LABELS: Record<string, string> = {
   ir: "Imposto-de-renda",
   certidao_nascimento: "Certidao-de-nascimento",
   certidao_casamento: "Certidao-de-casamento",
+  outro: "Outro-documento",
 };
 
 function tipoLabel(tipo: string): string {
@@ -151,24 +153,184 @@ export class DocumentsService {
     if (!file) throw new NotFoundException("Arquivo não enviado.");
     const req = await this.reqRepo.findOne({ where: { token } });
     if (!req) throw new NotFoundException("Link inválido.");
+    return this.salvarArquivo(req, tipo, file.buffer, file.mimetype, file.originalname);
+  }
 
-    // Upload público: a extensão vem do cliente → só letras/números (vai pra chave do R2 e pro nome no download).
-    const ext = (file.originalname.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
+  /** Grava o arquivo na pasta do cliente no R2 (docs/Nome_Telefone/) e no banco. */
+  private async salvarArquivo(req: DocumentRequest, tipo: string, buffer: Buffer, mime: string, nomeOriginal: string) {
+    // A extensão vem de fora → só letras/números (vai pra chave do R2 e pro nome no download).
+    const ext = (nomeOriginal.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin";
     const date = new Date().toISOString().slice(0, 10);
     const filename = `${slug(req.clientName)}_${(req.clientPhone || "").replace(/\D/g, "")}_${date}_${tipoLabel(tipo)}.${ext}`;
 
     let fileKey: string;
     if (this.storage.isEnabled) {
       const key = `docs/${folderName(req)}/${Date.now()}-${filename}`;
-      const stored = await this.storage.upload(key, file.buffer, file.mimetype);
-      fileKey = stored || `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
+      const stored = await this.storage.upload(key, buffer, mime);
+      fileKey = stored || `data:${mime};base64,${buffer.toString("base64")}`;
     } else {
-      fileKey = `data:${file.mimetype};base64,${file.buffer.toString("base64")}`;
+      fileKey = `data:${mime};base64,${buffer.toString("base64")}`;
     }
 
-    const doc = this.docRepo.create({ requestId: req.id, tipo, filename, fileKey, contentType: file.mimetype });
+    const doc = this.docRepo.create({ requestId: req.id, tipo, filename, fileKey, contentType: mime });
     await this.docRepo.save(doc);
-    return { ok: true, filename };
+    return { ok: true, id: doc.id, filename };
+  }
+
+  // ---------------- Aba Documentos (08/12) ----------------
+
+  /** Lead dentro do escopo de quem pede (Diretor: qualquer um). */
+  private async leadNoEscopo(leadId: string, user: User) {
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
+    if (!lead) throw new NotFoundException("Cliente não encontrado.");
+    const scope = await this.users.getScopeIds(user);
+    if (scope !== null && !(lead.responsavelId && scope.includes(lead.responsavelId))) {
+      throw new ForbiddenException("Esse cliente não é da sua equipe.");
+    }
+    return lead;
+  }
+
+  /** Pasta do cliente = a solicitação mais recente do lead; cria uma se ainda não tem. */
+  private async pastaDoLead(lead: Lead, user: User) {
+    const existente = await this.reqRepo.findOne({ where: { leadId: lead.id }, order: { createdAt: "DESC" } });
+    if (existente) return existente;
+    return this.createRequest(
+      { leadId: lead.id, clientName: lead.name || "Cliente", clientPhone: lead.whatsapp || lead.phone || undefined },
+      user.id,
+    );
+  }
+
+  /**
+   * Pastas de clientes (uma por lead; link sem lead vira pasta própria), com nº de arquivos e
+   * último envio. Escopo por equipe. Filtros: busca (nome/telefone), corretor, mês (AAAA-MM).
+   */
+  async listarPastas(user: User, f: { busca?: string; corretor?: string; mes?: string; ordem?: string }) {
+    const scope = await this.users.getScopeIds(user);
+    const params: any[] = [];
+    const where: string[] = [];
+    if (scope !== null) {
+      params.push(scope);
+      where.push(`(l."responsavelId"::text = ANY($${params.length}) OR r."createdById"::text = ANY($${params.length}))`);
+    }
+    const busca = (f.busca || "").trim();
+    if (busca) {
+      params.push(`%${busca}%`);
+      const pNome = params.length;
+      const dig = busca.replace(/\D/g, "");
+      let cond = `COALESCE(l.name, r."clientName") ILIKE $${pNome}`;
+      if (dig.length >= 4) {
+        params.push(`%${dig}%`);
+        cond += ` OR COALESCE(l.whatsapp, l.phone, r."clientPhone", '') LIKE $${params.length}`;
+      }
+      where.push(`(${cond})`);
+    }
+    if (f.corretor) {
+      params.push(f.corretor);
+      where.push(`l."responsavelId"::text = $${params.length}`);
+    }
+    let having = "";
+    if (f.mes && /^\d{4}-\d{2}$/.test(f.mes)) {
+      params.push(`${f.mes}-01`);
+      having = `HAVING bool_or(d."uploadedAt" >= $${params.length}::date AND d."uploadedAt" < ($${params.length}::date + INTERVAL '1 month'))`;
+    }
+    const ordem = f.ordem === "nome" ? `nome ASC` : `COALESCE(MAX(d."uploadedAt"), MAX(r."createdAt")) DESC`;
+    const rows: any[] = await this.reqRepo.query(
+      `SELECT COALESCE(r."leadId"::text, 'r:' || r.id::text) AS chave,
+              MAX(COALESCE(l.name, r."clientName")) AS nome,
+              MAX(COALESCE(l.whatsapp, l.phone, r."clientPhone")) AS telefone,
+              MAX(u.name) AS corretor,
+              COUNT(d.id)::int AS arquivos,
+              MAX(d."uploadedAt") AS "ultimoEnvio",
+              MIN(r."createdAt") AS "criadaEm"
+         FROM document_requests r
+         LEFT JOIN leads l ON l.id::text = r."leadId"::text
+         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+         LEFT JOIN documents d ON d."requestId" = r.id
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        GROUP BY 1
+        ${having}
+        ORDER BY ${ordem}
+        LIMIT 500`,
+      params,
+    );
+    return rows;
+  }
+
+  /** Arquivos de uma pasta (chave = leadId, ou "r:<id>" pra link sem lead). */
+  async abrirPasta(chave: string, user: User) {
+    const reqs = chave.startsWith("r:")
+      ? await this.reqRepo.find({ where: { id: chave.slice(2) }, relations: ["documents"] })
+      : await this.reqRepo.find({ where: { leadId: chave }, relations: ["documents"], order: { createdAt: "DESC" } });
+    if (!reqs.length) {
+      // Cliente ainda sem nenhum documento: pasta vazia (se for da equipe).
+      const lead = await this.leadNoEscopo(chave, user);
+      return { nome: lead.name, telefone: lead.whatsapp || lead.phone || "", leadId: lead.id, arquivos: [] };
+    }
+    await this.assertRequestAccess(reqs[0], user);
+    const arquivos = reqs
+      .flatMap((r) =>
+        (r.documents || []).map((d) => ({
+          id: d.id,
+          tipo: (TIPO_LABELS[d.tipo] || d.tipo).replace(/-/g, " "),
+          filename: d.filename,
+          contentType: d.contentType,
+          uploadedAt: d.uploadedAt,
+        })),
+      )
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+    return { nome: reqs[0].clientName, telefone: reqs[0].clientPhone || "", leadId: reqs[0].leadId || null, arquivos };
+  }
+
+  /** Corretor sobe um documento recebido por fora (e-mail, papel) pra pasta do cliente. */
+  async enviarParaLead(leadId: string, tipo: string, file: Express.Multer.File, user: User) {
+    if (!file) throw new NotFoundException("Arquivo não enviado.");
+    const lead = await this.leadNoEscopo(leadId, user);
+    const req = await this.pastaDoLead(lead, user);
+    return this.salvarArquivo(req, tipo || "outro", file.buffer, file.mimetype, file.originalname);
+  }
+
+  /** Arquivo/foto que o cliente mandou no WhatsApp → pasta de documentos dele. */
+  async salvarDaMensagem(messageId: string, tipo: string, user: User) {
+    const msg = await this.docRepo.manager.getRepository(Message).findOne({ where: { id: messageId } });
+    if (!msg?.mediaKey) throw new NotFoundException("Essa mensagem não tem arquivo.");
+    const conv = await this.convRepo.findOne({ where: { id: msg.conversationId } });
+    if (!conv?.leadId) throw new NotFoundException("Essa conversa não tem cliente (lead) ligado.");
+    const lead = await this.leadsRepo.findOne({ where: { id: conv.leadId } });
+    if (!lead) throw new NotFoundException("Cliente não encontrado.");
+    const scope = await this.users.getScopeIds(user);
+    if (scope !== null && ![conv.assignedToId, lead.responsavelId].some((o) => o && scope.includes(o))) {
+      throw new ForbiddenException("Você não tem acesso a esta conversa.");
+    }
+    let buffer: Buffer;
+    let mime = msg.mediaMime || "application/octet-stream";
+    if (msg.mediaKey.startsWith("data:")) {
+      const m = msg.mediaKey.match(/^data:(.+?);base64,(.*)$/s);
+      buffer = Buffer.from(m ? m[2] : "", "base64");
+      if (m && !msg.mediaMime) mime = m[1];
+    } else {
+      const obj = await this.storage.getObject(msg.mediaKey);
+      if (!obj) throw new NotFoundException("Arquivo indisponível.");
+      buffer = obj.buffer;
+      mime = msg.mediaMime || obj.contentType;
+    }
+    const ext = (mime.split("/")[1] || "bin").split(";")[0];
+    const req = await this.pastaDoLead(lead, user);
+    return this.salvarArquivo(req, tipo || "outro", buffer, mime, `arquivo.${ext}`);
+  }
+
+  /** Só o Diretor exclui um documento (banco + R2). */
+  async excluirArquivo(docId: string) {
+    const doc = await this.docRepo.findOne({ where: { id: docId } });
+    if (!doc) throw new NotFoundException("Documento não encontrado.");
+    if (doc.fileKey && !doc.fileKey.startsWith("data:")) {
+      try {
+        await this.storage.remove(doc.fileKey);
+      } catch {
+        /* best-effort: segue apagando do banco */
+      }
+    }
+    await this.docRepo.delete({ id: docId });
+    return { ok: true };
   }
 
   /** Lista os arquivos de uma solicitação (para o gestor baixar). */
