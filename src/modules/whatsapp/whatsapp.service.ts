@@ -306,6 +306,31 @@ export class WhatsappService {
     }
   }
 
+  /**
+   * Coloca no chat as etiquetas do WhatsApp Business que tiverem esses nomes (Rodrigo 08/12).
+   * A Evolution não cria etiqueta: só aplica as que já existem no celular. Best-effort.
+   */
+  async etiquetarChat(instanceName: string, to: string, nomes: string[]) {
+    if (!nomes.length) return [];
+    const norm = (s: string) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+    try {
+      const { data } = await axios.get(`${this.apiUrl}/label/findLabels/${instanceName}`, { headers: this.headers });
+      const labels: { id: string; name: string }[] = Array.isArray(data) ? data : [];
+      const number = to.includes("@") ? to : comCodigoBrasil(to);
+      const aplicadas: string[] = [];
+      for (const nome of nomes) {
+        const l = labels.find((x) => norm(x.name) === norm(nome));
+        if (!l) continue;
+        await axios.post(`${this.apiUrl}/label/handleLabel/${instanceName}`, { number, labelId: l.id, action: "add" }, { headers: this.headers });
+        aplicadas.push(l.name);
+      }
+      return aplicadas;
+    } catch (err: any) {
+      this.logger.warn(`Etiqueta WhatsApp falhou (${instanceName}): ${err?.response?.status ?? ""} ${JSON.stringify(err?.response?.data ?? err?.message).slice(0, 200)}`);
+      return [];
+    }
+  }
+
   /** Edita uma mensagem de texto já enviada (WhatsApp deixa até 15 min). */
   async editText(instanceName: string, to: string, waId: string, text: string) {
     const remoteJid = to.includes("@") ? to : `${comCodigoBrasil(to)}@s.whatsapp.net`;

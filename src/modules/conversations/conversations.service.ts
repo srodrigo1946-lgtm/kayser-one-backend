@@ -1,5 +1,27 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from "@nestjs/common";
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger, Optional } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { telefoneBloqueado, bloquearTelefones } from "../leads/bloqueio";
+import { WhatsappService } from "../whatsapp/whatsapp.service";
+
+/** Etiquetas do lead (fila + anúncio + origem), as mesmas do cabeçalho da tela WhatsApp (Rodrigo 08/12). */
+export function etiquetasDoLead(conv: { fromAd?: boolean; lead?: any }): string[] {
+  const l = conv.lead ?? {};
+  const o = (l.origem || "").toLowerCase();
+  const src = (l.source || "").toLowerCase();
+  const e: string[] = [];
+  if (l.bolsao) e.push("Bolsão");
+  if (l.swat) e.push("SWAT");
+  if (l.sdr) e.push("SDR");
+  if (conv.fromAd || src === "anuncio" || o === "anuncio" || o.includes("google")) e.push("Anúncio");
+  if (o.includes("insta")) e.push("Instagram");
+  else if (o.includes("face")) e.push("Facebook");
+  else if (o.includes("tiktok")) e.push("TikTok");
+  else if (o.includes("google")) e.push("Google Ads");
+  else if (src === "formulario_meta" || o.includes("formul")) e.push("Formulário Meta");
+  else if (src === "planilha") e.push("Planilha");
+  else if (o === "site") e.push("Site");
+  return e;
+}
 
 /** A nossa mensagem ofereceu sair respondendo NÃO ("digite NÃO para sair", "responda NÃO"...). */
 export const OFERECEU_SAIR = /\b(digit\w*|respond\w*|escrev\w*|mand\w*|envi\w*)\s+(um\s+)?["“]?n[ãa]o\b/i;
@@ -137,8 +159,41 @@ export class ConversationsService {
     private readonly users: UsersService,
     private readonly leads: LeadsService,
     private readonly appointments: AppointmentsService,
-    private readonly storage: StorageService
+    private readonly storage: StorageService,
+    // WhatsappModule importa este módulo; pega o WhatsappService na hora, sem ciclo de módulo.
+    @Optional() private readonly moduleRef?: ModuleRef
   ) {}
+
+  private readonly logger = new Logger(ConversationsService.name);
+
+  /**
+   * Transferiu (Rodrigo 08/12): etiqueta o chat no WhatsApp Business do número central e
+   * manda pro WhatsApp do corretor um aviso com as etiquetas — sem nome/telefone do cliente
+   * (mesma regra do e-mail de lead novo). Best-effort: nunca quebra a transferência.
+   */
+  async avisarTransferencia(conv: Conversation, userId: string) {
+    try {
+      const wa = this.moduleRef?.get(WhatsappService, { strict: false });
+      if (!wa || !conv.instanceOwnerId) return;
+      const instancia = `user_${conv.instanceOwnerId}`;
+      const etiquetas = etiquetasDoLead(conv);
+      if (conv.remoteJid) await wa.etiquetarChat(instancia, conv.remoteJid, etiquetas);
+      const corretor: any = await this.users.findOne(userId).catch(() => null);
+      const fone = corretor?.whatsapp || corretor?.phone;
+      if (!fone) return;
+      // SDR só o Diretor vê (regra de 30/11).
+      const selos = etiquetas.filter((e) => e !== "SDR");
+      const msg = [
+        `📥 *Lead transferido pra você no K1*`,
+        selos.length ? `🏷️ ${selos.join(" · ")}` : "",
+        conv.lead?.empreendimento ? `🏢 ${conv.lead.empreendimento}` : "",
+        `Abra o K1 e atenda: https://www.kayserone.com.br/whatsapp`,
+      ].filter(Boolean).join("\n");
+      await wa.sendText(instancia, fone, msg);
+    } catch (err) {
+      this.logger.warn(`Aviso de transferência falhou: ${(err as Error).message}`);
+    }
+  }
 
   /** Lista conversas respeitando a hierarquia (cada gestor vê apenas as da sua equipe). */
   /**
@@ -261,8 +316,10 @@ export class ConversationsService {
         throw new ForbiddenException("Você só pode atribuir a conversa a alguém da sua equipe.");
       }
     }
+    const anterior = conv.assignedToId;
     conv.assignedToId = userId ?? null;
     await this.convRepo.save(conv);
+    if (userId && userId !== anterior) void this.avisarTransferencia(conv, userId);
 
     // Sincroniza o responsável do lead vinculado (transferir a conversa move o
     // lead junto). Escreve direto no repo do lead — não chama LeadsService.update,
