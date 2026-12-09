@@ -423,7 +423,12 @@ export class WhatsappFlowService {
           .catch((err) => this.logger.warn(`Não identificou o empreendimento do anúncio: ${err?.message}`));
         conv.fromAd = true;
         const queue = await this.leadQueue.getSettings();
-        if (queue.enabled) {
+        // Cliente que já tem corretor voltou pelo anúncio: fica com ele (sem rodízio, sem aviso
+        // com nome de outro). O dono vê pelo aviso de "cliente respondeu" como qualquer mensagem.
+        const dono = queue.enabled && conv.leadId ? await this.leadQueue.donoDoCliente(conv.leadId, conv.id) : null;
+        if (dono) {
+          this.logger.log(`Anúncio de cliente que já é de ${dono} (${remoteJid}) → fica com o dono, sem fila.`);
+        } else if (queue.enabled) {
           const assignment = await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId ?? undefined });
           // Em plantão: avisa o cliente com o nome do especialista (corretor do rodízio).
           // Fora do plantão ("aguardando"): quem responde é a IA (abaixo), que atende e agenda visita.
@@ -702,7 +707,7 @@ export class WhatsappFlowService {
       instanceOwner = central;
       await this.conversations.definirInstancia(conv.id, central).catch(() => {});
     }
-    const msg = await this.conversations.addMessage(conv.id, text, "out", false);
+    const msg = await this.conversations.addMessage(conv.id, text, "out", false, undefined, requester?.id);
     // O que o corretor conversou também conta pro score (ex.: agendou visita).
     if (conv.leadId) this.agendarScore(conv.id, conv.leadId);
     // Mensagem do corretor tira o lead do "Novo Lead" → Primeiro Contato (encerra os 15 min da fila).
@@ -790,7 +795,7 @@ export class WhatsappFlowService {
       mediaType: ehAudio ? "audio" : ehImagem ? "image" : "document",
       mediaMime: file.mimetype.split(";")[0],
       base64: puro,
-    });
+    }, requester?.id);
     if (conv.leadId) await this.leadQueue.primeiroContatoDoCorretor(conv.leadId).catch(() => false);
     if (ehAudio) return this.whatsapp.sendAudio(`user_${instanceOwner}`, remoteJid, puro);
     return this.whatsapp.sendMedia(`user_${instanceOwner}`, remoteJid, file);

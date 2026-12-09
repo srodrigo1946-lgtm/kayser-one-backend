@@ -55,6 +55,10 @@ export class Message {
   @Column({ type: "timestamptz", nullable: true })
   editadaEm: Date | null;
 
+  // Quem da equipe enviou (09/12) — null = cliente, IA ou automático.
+  @Column({ type: "varchar", nullable: true })
+  enviadoPorId: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }

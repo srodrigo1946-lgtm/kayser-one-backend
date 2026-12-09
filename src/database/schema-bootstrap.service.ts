@@ -73,6 +73,10 @@ export class SchemaBootstrapService implements OnModuleInit {
       ["campanhaBytes", async () => {
         await this.dataSource.query(`UPDATE leads SET campanha = NULL WHERE campanha LIKE '{"0":%'`);
       }],
+      // Conversa (09/12): quem da equipe enviou cada mensagem.
+      ["mensagemEnviadoPor", async () => {
+        await this.dataSource.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS "enviadoPorId" varchar`);
+      }],
       // Documentos (08/12): impressão digital do arquivo → não deixa salvar o mesmo arquivo 2x na pasta.
       ["documentoHash", async () => {
         await this.dataSource.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS "hash" varchar`);

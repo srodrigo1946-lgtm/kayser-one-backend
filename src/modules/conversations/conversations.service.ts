@@ -555,9 +555,15 @@ export class ConversationsService {
     // Lead pego do Bolsão: o novo corretor começa com a conversa limpa (sem a do corretor antigo).
     const rows = user.role === UserRole.DIRETOR ? todas : todas.filter((m) => !ehAvisoDaFila(m.content) && !antesDaLimpeza(conv, m.createdAt));
     // Não envia o mediaKey (pode ser um data URI enorme); expõe só se há mídia.
+    // Quem da equipe enviou: só o Diretor vê o nome (09/12).
+    const ehDiretor = user.role === UserRole.DIRETOR;
+    const ids = ehDiretor ? [...new Set(rows.map((m) => m.enviadoPorId).filter(Boolean))] as string[] : [];
+    const nomes = new Map(
+      ids.length ? (await this.convRepo.manager.getRepository(User).find({ where: { id: In(ids) } })).map((u) => [u.id, u.name]) : []
+    );
     const messages = rows.map((m) => {
-      const { mediaKey, ...rest } = m;
-      return { ...rest, hasMedia: !!mediaKey };
+      const { mediaKey, enviadoPorId, ...rest } = m;
+      return { ...rest, hasMedia: !!mediaKey, ...(ehDiretor && enviadoPorId ? { enviadoPor: nomes.get(enviadoPorId) ?? null } : {}) };
     });
     // Marca como lida — só quando quem abre é o dono da conversa (ou ela não tem dono).
     // Diretor/gestor espiando não apaga o aviso "cliente respondeu" do corretor (25/11).
@@ -911,7 +917,8 @@ export class ConversationsService {
     content: string,
     direction: MessageDirection,
     isAI = false,
-    media?: { mediaType?: string; mediaMime?: string; base64?: string; adPreview?: string }
+    media?: { mediaType?: string; mediaMime?: string; base64?: string; adPreview?: string },
+    enviadoPorId?: string
   ): Promise<Message> {
     // Guarda a mídia (imagem/áudio/etc.): R2 quando configurado, senão data URI no banco.
     let mediaKey: string | undefined;
@@ -935,6 +942,7 @@ export class ConversationsService {
       mediaMime: media?.mediaMime,
       mediaKey,
       adPreview: media?.adPreview ?? null,
+      enviadoPorId: enviadoPorId ?? null,
     });
     const saved = await this.msgRepo.save(msg);
 

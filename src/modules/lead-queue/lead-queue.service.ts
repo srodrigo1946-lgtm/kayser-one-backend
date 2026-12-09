@@ -788,6 +788,20 @@ export class LeadQueueService {
     return true;
   }
 
+  /**
+   * Cliente que já é de alguém (corretor ativo e já passou do "Novo Lead") e voltou pelo anúncio:
+   * NÃO entra no rodízio — fica com o dono (caso Tangarà 08/12: era da Angela, foi pra Amanda).
+   * Devolve o id do dono (e garante a conversa com ele) ou null se deve ir pra fila.
+   */
+  async donoDoCliente(leadId: string, conversationId: string): Promise<string | null> {
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
+    if (!lead?.responsavelId || lead.status === LeadStatus.NOVO_LEAD || (lead as any).bolsao) return null;
+    const dono = await this.usersRepo.findOne({ where: { id: lead.responsavelId } });
+    if (!dono?.active) return null;
+    await this.convRepo.update(conversationId, { assignedToId: dono.id });
+    return dono.id;
+  }
+
   /** Reatribui ao próximo da fila as atribuições pendentes com prazo vencido. */
   @Cron(CronExpression.EVERY_30_SECONDS)
   async reassignExpired(): Promise<number> {
