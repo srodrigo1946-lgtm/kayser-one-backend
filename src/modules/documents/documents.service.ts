@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { randomInt } from "crypto";
 import { DocumentRequest } from "./document-request.entity";
 import { Document } from "./document.entity";
@@ -84,6 +84,12 @@ const TIPO_LABELS: Record<string, string> = {
 function tipoLabel(tipo: string): string {
   return TIPO_LABELS[tipo] || slug(tipo);
 }
+
+/** Pasta = cliente: lead do link (ou da conversa do link); sem lead, o telefone; sem nada, o próprio link. */
+const FROM_PASTAS = `FROM document_requests r
+         LEFT JOIN conversations cv ON cv.id::text = r."conversationId"::text
+         LEFT JOIN leads l ON l.id::text = COALESCE(r."leadId"::text, cv."leadId"::text)`;
+const CHAVE_PASTA = `COALESCE(l.id::text, 't:' || NULLIF(regexp_replace(COALESCE(r."clientPhone", ''), '\\D', '', 'g'), ''), 'r:' || r.id::text)`;
 
 @Injectable()
 export class DocumentsService {
@@ -234,16 +240,16 @@ export class DocumentsService {
       having = `HAVING bool_or(d."uploadedAt" >= $${params.length}::date AND d."uploadedAt" < ($${params.length}::date + INTERVAL '1 month'))`;
     }
     const ordem = f.ordem === "nome" ? `nome ASC` : `COALESCE(MAX(d."uploadedAt"), MAX(r."createdAt")) DESC`;
+    // Link antigo sem leadId: acha o cliente pela conversa; sem nada, junta pelo telefone.
     const rows: any[] = await this.reqRepo.query(
-      `SELECT COALESCE(r."leadId"::text, 'r:' || r.id::text) AS chave,
+      `SELECT ${CHAVE_PASTA} AS chave,
               MAX(COALESCE(l.name, r."clientName")) AS nome,
               MAX(COALESCE(l.whatsapp, l.phone, r."clientPhone")) AS telefone,
               MAX(u.name) AS corretor,
               COUNT(d.id)::int AS arquivos,
               MAX(d."uploadedAt") AS "ultimoEnvio",
               MIN(r."createdAt") AS "criadaEm"
-         FROM document_requests r
-         LEFT JOIN leads l ON l.id::text = r."leadId"::text
+         ${FROM_PASTAS}
          LEFT JOIN users u ON u.id::text = l."responsavelId"::text
          LEFT JOIN documents d ON d."requestId" = r.id
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
@@ -256,11 +262,16 @@ export class DocumentsService {
     return rows;
   }
 
-  /** Arquivos de uma pasta (chave = leadId, ou "r:<id>" pra link sem lead). */
+  /** Arquivos de uma pasta (chave = leadId, "t:<telefone>" ou "r:<id>" pra link sem cliente). */
   async abrirPasta(chave: string, user: User) {
-    const reqs = chave.startsWith("r:")
-      ? await this.reqRepo.find({ where: { id: chave.slice(2) }, relations: ["documents"] })
-      : await this.reqRepo.find({ where: { leadId: chave }, relations: ["documents"], order: { createdAt: "DESC" } });
+    const ids: { id: string; leadId: string | null }[] = await this.reqRepo.query(
+      `SELECT r.id, l.id::text AS "leadId" ${FROM_PASTAS} WHERE ${CHAVE_PASTA} = $1`,
+      [chave],
+    );
+    const reqs = ids.length
+      ? await this.reqRepo.find({ where: { id: In(ids.map((i) => i.id)) }, relations: ["documents"], order: { createdAt: "DESC" } })
+      : [];
+    const leadId = ids.find((i) => i.leadId)?.leadId ?? null;
     if (!reqs.length) {
       // Cliente ainda sem nenhum documento: pasta vazia (se for da equipe).
       const lead = await this.leadNoEscopo(chave, user);
@@ -278,7 +289,7 @@ export class DocumentsService {
         })),
       )
       .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
-    return { nome: reqs[0].clientName, telefone: reqs[0].clientPhone || "", leadId: reqs[0].leadId || null, arquivos };
+    return { nome: reqs[0].clientName, telefone: reqs[0].clientPhone || "", leadId, arquivos };
   }
 
   /** Corretor sobe um documento recebido por fora (e-mail, papel) pra pasta do cliente. */
