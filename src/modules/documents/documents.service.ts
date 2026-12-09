@@ -91,6 +91,10 @@ const FROM_PASTAS = `FROM document_requests r
          LEFT JOIN leads l ON l.id::text = COALESCE(r."leadId"::text, cv."leadId"::text)`;
 const CHAVE_PASTA = `COALESCE(l.id::text, 't:' || NULLIF(regexp_replace(COALESCE(r."clientPhone", ''), '\\D', '', 'g'), ''), 'r:' || r.id::text)`;
 
+// Cliente com corretor → corretor + chefe dele; cliente com gestor direto → só "Gerente: ele".
+const CORRETOR_SQL = `CASE WHEN u.role::text = 'corretor' THEN u.name END`;
+const GERENTE_SQL = `CASE WHEN u.role::text = 'corretor' THEN g.name ELSE u.name END`;
+
 @Injectable()
 export class DocumentsService {
   constructor(
@@ -245,8 +249,8 @@ export class DocumentsService {
       `SELECT ${CHAVE_PASTA} AS chave,
               MAX(COALESCE(l.name, r."clientName")) AS nome,
               MAX(COALESCE(l.whatsapp, l.phone, r."clientPhone")) AS telefone,
-              MAX(u.name) AS corretor,
-              MAX(g.name) AS gerente,
+              MAX(${CORRETOR_SQL}) AS corretor,
+              MAX(${GERENTE_SQL}) AS gerente,
               COUNT(d.id)::int AS arquivos,
               MAX(d."uploadedAt") AS "ultimoEnvio",
               MIN(r."createdAt") AS "criadaEm"
@@ -313,7 +317,7 @@ export class DocumentsService {
   /** Nome do cliente no K1 + corretor responsável + gerente dele. */
   private async corretorEGerente(leadId: string): Promise<{ nome: string; corretor: string | null; gerente: string | null } | null> {
     const [r] = await this.reqRepo.query(
-      `SELECT l.name AS nome, u.name AS corretor, g.name AS gerente FROM leads l
+      `SELECT l.name AS nome, ${CORRETOR_SQL} AS corretor, ${GERENTE_SQL} AS gerente FROM leads l
          LEFT JOIN users u ON u.id::text = l."responsavelId"::text
          LEFT JOIN users g ON g.id::text = u."managerId"::text
         WHERE l.id::text = $1`,
