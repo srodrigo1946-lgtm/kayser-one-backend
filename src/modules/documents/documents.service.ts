@@ -359,6 +359,14 @@ export class DocumentsService {
     return this.salvarArquivo(req, tipo || "outro", buffer, mime, `arquivo.${ext}`);
   }
 
+  /** Só o Diretor: apaga a pasta inteira do cliente (links + arquivos, banco + R2). */
+  async excluirPasta(chave: string) {
+    const ids: { id: string }[] = await this.reqRepo.query(`SELECT r.id ${FROM_PASTAS} WHERE ${CHAVE_PASTA} = $1`, [chave]);
+    if (!ids.length) throw new NotFoundException("Pasta não encontrada.");
+    for (const { id } of ids) await this.deleteRequest(id);
+    return { ok: true, links: ids.length };
+  }
+
   /** Só o Diretor exclui um documento (banco + R2). */
   async excluirArquivo(docId: string) {
     const doc = await this.docRepo.findOne({ where: { id: docId } });

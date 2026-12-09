@@ -131,6 +131,15 @@ export class DocumentsController {
     return this.service.salvarDaMensagem(messageId, dto?.tipo || "outro", req.user);
   }
 
+  @Delete("documents/pasta/:chave")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Excluir a pasta inteira de um cliente (só Diretor)" })
+  excluirPasta(@Param("chave") chave: string) {
+    return this.service.excluirPasta(chave);
+  }
+
   @Delete("documents/file/:docId")
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
