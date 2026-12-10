@@ -26,6 +26,7 @@ import { BackupModule } from "./modules/backup/backup.module";
 import { LeadQueueModule } from "./modules/lead-queue/lead-queue.module";
 import { EscalaModule } from "./modules/escala/escala.module";
 import { CorujaoModule } from "./modules/corujao/corujao.module";
+import { CampanhaModule } from "./modules/campanha/campanha.module";
 import { DiscadorModule } from "./modules/discador/discador.module";
 import { MetaFormsModule } from "./modules/meta-forms/meta-forms.module";
 import { InvestimentoModule } from "./modules/investimento/investimento.module";
@@ -92,6 +93,7 @@ import { SchemaBootstrapService } from "./database/schema-bootstrap.service";
     LeadQueueModule,
     EscalaModule,
     CorujaoModule,
+    CampanhaModule,
     DiscadorModule,
     MetaFormsModule,
     InvestimentoModule,

@@ -1,0 +1,167 @@
+import { Injectable, Logger, BadRequestException } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { ConfigService } from "@nestjs/config";
+import { Repository } from "typeorm";
+import { createHmac } from "crypto";
+import { Lead } from "../leads/lead.entity";
+import { User } from "../users/user.entity";
+
+const SITE = "https://www.kayserone.com.br";
+const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
+const VIDEO = `${SITE}/campanha/barra-olimpica.mp4`;
+const CAPA = `${SITE}/campanha/barra-olimpica-capa.jpg`;
+const VITRINE = "https://imoveis.kayserone.com.br/";
+const WHATS = "https://wa.me/5521997693841?text=" + encodeURIComponent("Olá! Vi o vídeo do apartamento na Barra Olímpica e quero saber mais.");
+const FROM = "Rodrigo Kayser Imóveis <imoveis@kayserone.com.br>";
+
+const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim());
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const primeiroNome = (n?: string | null) => {
+  const p = (n || "").trim().split(/\s+/)[0] || "";
+  return /^[A-Za-zÀ-ÿ]{2,}$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : "";
+};
+
+/** E-mail de remarketing Barra Olímpica (10/12): vídeo (abre do e-mail), vitrine e WhatsApp. */
+export function htmlBarraOlimpica(nome: string, sairUrl: string) {
+  const ola = nome ? `Olá, ${esc(nome)}!` : "Olá!";
+  const botao = (href: string, txt: string, fundo: string, cor: string) =>
+    `<a href="${href}" style="display:block;background:${fundo};color:${cor};text-decoration:none;font-weight:bold;font-size:16px;padding:14px 20px;border-radius:10px;text-align:center;margin:10px 0">${txt}</a>`;
+  return `<!DOCTYPE html><html lang="pt-BR"><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#0a0a0a;padding:20px 28px;color:#facc15;font-size:13px;letter-spacing:1px">RODRIGO KAYSER · IMÓVEIS</td></tr>
+<tr><td style="padding:28px 28px 8px">
+<h1 style="margin:0 0 12px;font-size:24px;line-height:1.3">Seu apartamento na Barra Olímpica, com vista para a montanha</h1>
+<p style="margin:0 0 12px;font-size:16px;line-height:1.6">${ola}</p>
+<p style="margin:0 0 12px;font-size:16px;line-height:1.6">Separei um vídeo curto, de 30 segundos, para você conhecer por dentro um apartamento na Barra Olímpica, ideal para <b>morar ou investir</b>. Toque na imagem para assistir:</p>
+</td></tr>
+<tr><td align="center" style="padding:8px 28px">
+<a href="${VIDEO}"><img src="${CAPA}" width="280" alt="Assistir ao vídeo do apartamento na Barra Olímpica" style="display:block;width:280px;max-width:100%;border-radius:12px;border:0"></a>
+</td></tr>
+<tr><td style="padding:16px 28px 0">
+<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:15px;line-height:1.9">
+<tr><td>✔ 2 quartos, sendo 1 suíte</td></tr>
+<tr><td>✔ Varanda com vista para a montanha</td></tr>
+<tr><td>✔ Sala ampla e clara, cozinha americana com área de serviço</td></tr>
+<tr><td>✔ Andar alto, vista livre</td></tr>
+</table>
+<p style="margin:16px 0 0;padding:14px 16px;background:#fff8db;border-left:4px solid #facc15;border-radius:8px;font-size:15px;line-height:1.6">
+Na Barra Olímpica temos <b>apartamentos prontos para morar</b> e também <b>lançamentos</b> com condições facilitadas de pagamento direto com a construtora. Me conte o que você procura que eu separo as melhores opções.
+</p>
+</td></tr>
+<tr><td style="padding:16px 28px 8px">
+${botao(VIDEO, "▶ Assistir ao vídeo", "#facc15", "#0a0a0a")}
+${botao(VITRINE, "Ver todos os imóveis na vitrine", "#0a0a0a", "#facc15")}
+${botao(WHATS, "Agendar visita pelo WhatsApp", "#25d366", "#ffffff")}
+</td></tr>
+<tr><td style="padding:16px 28px 28px;font-size:15px;line-height:1.6">
+Fico à disposição para tirar dúvidas e mostrar as condições de pagamento.<br><br>
+Um abraço,<br><b>Rodrigo Kayser</b><br>Corretor de imóveis · (21) 99769-3841
+</td></tr>
+<tr><td style="background:#fafafa;padding:16px 28px;font-size:12px;color:#777;line-height:1.5">
+Você recebeu este e-mail porque demonstrou interesse em imóveis com a nossa equipe.
+Não quer mais receber? <a href="${sairUrl}" style="color:#777">Cancelar o recebimento</a>.
+</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+@Injectable()
+export class CampanhaService {
+  private readonly logger = new Logger(CampanhaService.name);
+  private rodando = false;
+
+  constructor(
+    @InjectRepository(Lead) private readonly leadsRepo: Repository<Lead>,
+    private readonly config: ConfigService
+  ) {}
+
+  private token(leadId: string) {
+    return createHmac("sha256", this.config.get<string>("JWT_SECRET") || "k1").update(`sair:${leadId}`).digest("hex").slice(0, 24);
+  }
+  private sairUrl(leadId: string) {
+    return `${API}/campanha/sair?l=${leadId}&t=${this.token(leadId)}`;
+  }
+
+  /** Quem recebe: e-mail válido, fora de Venda Perdida, sem "não perturbe", ainda não recebeu. 1 por e-mail. */
+  private async publico() {
+    const leads: Lead[] = await this.leadsRepo.query(
+      `SELECT id, name, email FROM leads
+        WHERE email IS NOT NULL AND email <> '' AND status::text <> 'venda_perdida'
+          AND COALESCE("naoPerturbe", false) = false AND "emailCampanhaEm" IS NULL
+        ORDER BY "createdAt" DESC`
+    );
+    const vistos = new Set<string>();
+    return leads.filter((l) => {
+      const e = (l.email || "").trim().toLowerCase();
+      if (!emailValido(e) || vistos.has(e)) return false;
+      vistos.add(e);
+      return true;
+    });
+  }
+
+  async previa() {
+    const p = await this.publico();
+    return { vaoReceber: p.length, rodando: this.rodando };
+  }
+
+  private async enviar(lotes: { to: string; nome: string; leadId: string }[]) {
+    const apiKey = this.config.get<string>("RESEND_API_KEY");
+    if (!apiKey) throw new BadRequestException("RESEND_API_KEY não configurada.");
+    const res = await fetch("https://api.resend.com/emails/batch", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(
+        lotes.map((d) => ({
+          from: FROM,
+          to: [d.to],
+          subject: `${d.nome ? d.nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`,
+          html: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId)),
+          headers: { "List-Unsubscribe": `<${this.sairUrl(d.leadId)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        }))
+      ),
+    });
+    if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+
+  /** Teste: manda 1 e-mail só pra quem pediu (o Diretor). */
+  async teste(user: User) {
+    if (!user.email) throw new BadRequestException("Seu usuário não tem e-mail.");
+    await this.enviar([{ to: user.email, nome: primeiroNome(user.name), leadId: "teste" }]);
+    return { ok: true, para: user.email };
+  }
+
+  /**
+   * Disparo em 2º plano: lotes de 50 a cada 30 s (~6.000/h). Para sozinho se o Resend recusar
+   * (ex.: cota do plano) — quem não recebeu fica pendente e o próximo disparo continua dele.
+   */
+  async disparar() {
+    if (this.rodando) return { ok: false, motivo: "Já está enviando." };
+    const p = await this.publico();
+    this.rodando = true;
+    void (async () => {
+      let enviados = 0;
+      try {
+        for (let i = 0; i < p.length; i += 50) {
+          const lote = p.slice(i, i + 50);
+          await this.enviar(lote.map((l) => ({ to: l.email.trim(), nome: primeiroNome(l.name), leadId: l.id })));
+          await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id = ANY($1)`, [lote.map((l) => l.id)]);
+          enviados += lote.length;
+          await new Promise((r) => setTimeout(r, 30_000));
+        }
+      } catch (err) {
+        this.logger.warn(`Campanha Barra Olímpica parou em ${enviados}/${p.length}: ${(err as Error).message}`);
+      } finally {
+        this.rodando = false;
+        this.logger.log(`Campanha Barra Olímpica: ${enviados}/${p.length} e-mails enviados.`);
+      }
+    })();
+    return { ok: true, vaoReceber: p.length };
+  }
+
+  /** Link "cancelar o recebimento" do e-mail: lead sai de campanhas e do follow-up. */
+  async sair(leadId: string, t: string) {
+    if (!leadId || t !== this.token(leadId)) return false;
+    await this.leadsRepo.query(`UPDATE leads SET "naoPerturbe" = true WHERE id::text = $1`, [leadId]);
+    return true;
+  }
+}

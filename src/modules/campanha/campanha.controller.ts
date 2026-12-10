@@ -1,0 +1,50 @@
+import { Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
+import { Response } from "express";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { RolesGuard } from "../../common/guards/roles.guard";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { UserRole } from "../users/user.entity";
+import { CampanhaService } from "./campanha.service";
+
+@Controller("campanha")
+export class CampanhaController {
+  constructor(private readonly campanha: CampanhaService) {}
+
+  @Get("barra-olimpica/previa")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  previa() {
+    return this.campanha.previa();
+  }
+
+  @Post("barra-olimpica/teste")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  teste(@Request() req: any) {
+    return this.campanha.teste(req.user);
+  }
+
+  @Post("barra-olimpica/disparar")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  disparar() {
+    return this.campanha.disparar();
+  }
+
+  /** Público (link do e-mail). GET = clique; POST = descadastro de 1 clique do Gmail. */
+  @Get("sair")
+  async sairGet(@Query("l") l: string, @Query("t") t: string, @Res() res: Response) {
+    const ok = await this.campanha.sair(l, t);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(
+      `<div style="font-family:Arial;max-width:480px;margin:60px auto;text-align:center"><h2>${
+        ok ? "Pronto! Você não vai mais receber nossos e-mails." : "Link inválido."
+      }</h2></div>`
+    );
+  }
+
+  @Post("sair")
+  async sairPost(@Query("l") l: string, @Query("t") t: string) {
+    return { ok: await this.campanha.sair(l, t) };
+  }
+}
