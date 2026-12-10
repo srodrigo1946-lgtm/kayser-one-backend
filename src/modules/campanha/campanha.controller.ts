@@ -25,6 +25,15 @@ export class CampanhaController {
     return this.campanha.painel();
   }
 
+  /** Botão Atualizar: puxa das conversas quem respondeu pelo e-mail e devolve o painel novo. */
+  @Post("barra-olimpica/atualizar")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  async atualizar() {
+    const { marcados } = await this.campanha.puxar();
+    return { ...(await this.campanha.painel()), marcados };
+  }
+
   @Post("barra-olimpica/teste")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.DIRETOR)

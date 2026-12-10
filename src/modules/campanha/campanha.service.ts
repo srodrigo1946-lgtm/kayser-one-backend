@@ -232,6 +232,25 @@ export class CampanhaService {
     return destino;
   }
 
+  /**
+   * Botão "Atualizar" do painel (10/12): procura nas conversas quem mandou a frase do botão do e-mail
+   * e ainda não tem o selo (ex.: falou no número que não é o central) e marca; renova o Resend.
+   */
+  async puxar() {
+    // UPDATE no driver pg volta [linhas, quantidade].
+    const r = await this.leadsRepo.query(
+      `UPDATE leads l SET "remarketingEm" = x.em FROM (
+         SELECT c."leadId"::text AS lid, min(m."createdAt") AS em
+           FROM messages m JOIN conversations c ON c.id::text = m."conversationId"::text
+          WHERE m.direction = 'in' AND m."createdAt" >= '2026-12-10 15:05:00+00' AND c."leadId" IS NOT NULL
+            AND m.content ~* 'barra ol[ií]mpica' AND m.content ~* 'v[ií]deo'
+          GROUP BY 1) x
+        WHERE l.id::text = x.lid AND l."remarketingEm" IS NULL RETURNING l.id`
+    );
+    this.resendCache.em = 0;
+    return { marcados: Number(r?.[1] ?? 0) };
+  }
+
   /** Painel da campanha (Diretor): envio, entregas, descadastros e os LEADS QUE VIERAM do e-mail. */
   async painel() {
     const [t] = await this.leadsRepo.query(
@@ -259,7 +278,14 @@ export class CampanhaService {
     );
     const eventos: Record<string, number> = { abriu: 0, video: 0, vitrine: 0, whats: 0, clicaram: cliq?.n ?? 0 };
     for (const e of ev) eventos[e.tipo] = e.n;
+    // Quem recebeu (com registro) e mandou QUALQUER mensagem no WhatsApp depois do e-mail.
+    const [resp] = await this.leadsRepo.query(
+      `SELECT count(DISTINCT l.id)::int AS n FROM campanha_envios ce
+         JOIN leads l ON lower(trim(l.email)) = ce.email
+         JOIN conversations c ON c."leadId"::text = l.id::text
+         JOIN messages m ON m."conversationId"::text = c.id::text AND m.direction = 'in' AND m."createdAt" > ce."enviadoEm"`
+    );
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, resend: await this.statusResend() };
+    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, resend: await this.statusResend() };
   }
 }
