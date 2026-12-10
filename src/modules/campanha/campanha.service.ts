@@ -92,12 +92,14 @@ export class CampanhaService {
 
   /** Quem recebe: e-mail válido, fora de Venda Perdida, sem "não perturbe", ainda não recebeu. 1 por e-mail. */
   private async publico() {
-    const leads: Lead[] = await this.leadsRepo.query(
-      `SELECT id, name, email FROM leads
+    const leads: (Lead & { risco: boolean })[] = await this.leadsRepo.query(
+      `SELECT id, name, email, ("createdAt" BETWEEN '2026-12-10 17:25:00+00' AND '2026-12-10 17:35:00+00') AS risco FROM leads
         WHERE email IS NOT NULL AND email <> '' AND status::text <> 'venda_perdida'
           AND COALESCE("naoPerturbe", false) = false AND "emailCampanhaEm" IS NULL
           AND lower(trim(email)) NOT IN (SELECT email FROM campanha_envios)
-        ORDER BY "createdAt" DESC`
+        -- ponytail: os 200 primeiros (10/12) foram recriados pela importação das 14h29 e perderam a marca;
+        -- esse lote ("risco") vai por último e o disparar() não o envia sem nova ordem.
+        ORDER BY ("createdAt" BETWEEN '2026-12-10 17:25:00+00' AND '2026-12-10 17:35:00+00'), "createdAt" DESC`
     );
     const vistos = new Set<string>();
     return leads.filter((l) => {
@@ -145,7 +147,8 @@ export class CampanhaService {
    */
   async disparar() {
     if (this.rodando) return { ok: false, motivo: "Já está enviando." };
-    const p = await this.publico();
+    // Não manda o lote da importação 10/12 14h29 (pode repetir pra quem já recebeu) sem nova ordem.
+    const p = (await this.publico()).filter((l: any) => !l.risco);
     this.rodando = true;
     this.motivoParada = null;
     void (async () => {
