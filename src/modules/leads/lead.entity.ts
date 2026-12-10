@@ -159,6 +159,10 @@ export class Lead {
   @Column({ type: "timestamptz", nullable: true })
   bolsaoEm: Date | null;
 
+  // Veio pelo botão de WhatsApp do e-mail de remarketing (10/12) → selo "📧 Remarketing e-mail".
+  @Column({ type: "timestamptz", nullable: true })
+  remarketingEm: Date | null;
+
   @Column({ nullable: true })
   responsavelId: string;
 

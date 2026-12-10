@@ -1,4 +1,15 @@
 import { htmlBarraOlimpica } from "./campanha.service";
+import { ehRespostaCampanha } from "../whatsapp/whatsapp-flow.service";
+
+describe("ehRespostaCampanha (botão WhatsApp do e-mail → IA e depois fila normal)", () => {
+  it("reconhece a mensagem pronta do botão", () => {
+    expect(ehRespostaCampanha("Olá! Vi o vídeo do apartamento na Barra Olímpica e quero saber mais.")).toBe(true);
+  });
+  it("não pega conversa comum", () => {
+    expect(ehRespostaCampanha("Moro na Barra Olímpica")).toBe(false);
+    expect(ehRespostaCampanha("vi o vídeo")).toBe(false);
+  });
+});
 
 describe("htmlBarraOlimpica (e-mail remarketing 10/12)", () => {
   const html = htmlBarraOlimpica("Maria", "https://x/sair?l=1&t=2");

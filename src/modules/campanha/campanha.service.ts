@@ -56,7 +56,14 @@ ${botao(WHATS, "Agendar visita pelo WhatsApp", "#25d366", "#ffffff")}
 </td></tr>
 <tr><td style="padding:16px 28px 28px;font-size:15px;line-height:1.6">
 Fico à disposição para tirar dúvidas e mostrar as condições de pagamento.<br><br>
-Um abraço,<br><b>Rodrigo Kayser</b><br>Corretor de imóveis · (21) 99769-3841
+Um abraço,<br><b>Rodrigo Kayser</b><br>Corretor de imóveis · CRECI 81540
+</td></tr>
+<tr><td style="padding:0 28px 28px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e9fbe9;border-radius:12px"><tr><td style="padding:16px;text-align:center;font-size:15px;line-height:1.5">
+Fale agora pelo WhatsApp:<br>
+<a href="${WHATS}" style="font-size:24px;font-weight:bold;color:#128c3e;text-decoration:none">📱 (21) 99769-3841</a><br>
+<span style="font-size:13px;color:#555">Atendimento rápido, todos os dias</span>
+</td></tr></table>
 </td></tr>
 <tr><td style="background:#fafafa;padding:16px 28px;font-size:12px;color:#777;line-height:1.5">
 Você recebeu este e-mail porque demonstrou interesse em imóveis com a nossa equipe.

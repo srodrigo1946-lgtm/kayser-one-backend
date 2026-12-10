@@ -32,6 +32,11 @@ O cadastro deste cliente está SEM e-mail. Peça o e-mail dele de forma simpáti
  * Cliente falando por áudio mas pediu a resposta ESCRITA ("manda por escrito",
  * "escreve o endereço", "digita aí")? Então essa resposta vai em texto, não em voz.
  */
+/** Mensagem pronta do botão de WhatsApp do e-mail da campanha Barra Olímpica (10/12). */
+export function ehRespostaCampanha(texto: string): boolean {
+  return /barra ol[ií]mpica/i.test(texto || "") && /v[ií]deo/i.test(texto || "");
+}
+
 export function pedeEscrito(texto: string): boolean {
   const t = (texto || "")
     .normalize("NFD")
@@ -447,6 +452,14 @@ export class WhatsappFlowService {
       // como o anúncio: no plantão vai pro corretor; fora dele o Kayser atende.
       if (ehCentral && !conv.fromAd && !conv.leadId) {
         conv.leadId = (await this.conversations.criarLeadWhatsapp(conv.id)) ?? null;
+      }
+
+      // Veio do botão do e-mail da campanha Barra Olímpica (10/12): a IA atende primeiro e,
+      // depois da janela da IA, o lead vai pra FILA NORMAL (Rodrigo).
+      if (ehCentral && !isGroup && conv.leadId && ehRespostaCampanha(textoCliente)) {
+        await this.leadQueue
+          .campanhaIaDepoisFila(conv.id, conv.leadId)
+          .catch((err) => this.logger.warn(`Campanha → fila falhou: ${(err as Error).message}`));
       }
 
       // Cliente citou um empreendimento ("informações do Ilha Stay")? O lead fica

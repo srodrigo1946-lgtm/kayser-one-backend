@@ -676,6 +676,29 @@ export class LeadQueueService {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando" } })) > 0;
   }
 
+  /**
+   * Cliente veio do botão de WhatsApp da campanha de e-mail (10/12): a IA atende primeiro
+   * (vez "aguardando" com agendadoPara = agora + IA_SDR_MIN) e o liberarAguardando entrega
+   * pra FILA NORMAL depois — mesmo que o lead já tenha corretor (pedido do Rodrigo).
+   */
+  async campanhaIaDepoisFila(conversationId: string, leadId: string) {
+    if (await this.assignRepo.count({ where: { conversationId, status: "aguardando" } })) return;
+    await this.assignRepo.update({ conversationId, status: "pendente" } as any, { status: "expirado" } as any);
+    await this.leadsRepo.update(leadId, { sdr: false, swat: false, remarketingEm: new Date() } as any);
+    await this.assignRepo.save(
+      this.assignRepo.create({
+        conversationId,
+        leadId,
+        assignedToId: "",
+        dueAt: new Date(),
+        status: "aguardando",
+        attempts: 0,
+        agendadoPara: new Date(Date.now() + IA_SDR_MIN * 60_000),
+      })
+    );
+    this.logger.log(`Campanha: ${conversationId} → IA atende ${IA_SDR_MIN} min, depois fila normal.`);
+  }
+
   /** Lead SDR na vez da IA (Rodrigo 01/12): a IA usa o roteiro de agendar no stand. */
   async iaAtendeSdr(conversationId: string): Promise<boolean> {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando", sdr: true } as any })) > 0;
