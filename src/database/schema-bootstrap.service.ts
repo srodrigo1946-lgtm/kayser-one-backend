@@ -78,6 +78,8 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "emailCampanhaEm" timestamp`);
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "remarketingEm" timestamptz`);
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "emailSairEm" timestamptz`);
+        // Marca por E-MAIL (10/12): importar planilha recria o lead e a marca no lead se perdia.
+        await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_envios (email varchar PRIMARY KEY, "enviadoEm" timestamptz NOT NULL DEFAULT now())`);
       }],
       // Conversa (09/12): quem da equipe enviou cada mensagem.
       ["mensagemEnviadoPor", async () => {

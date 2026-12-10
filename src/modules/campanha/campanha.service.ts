@@ -96,6 +96,7 @@ export class CampanhaService {
       `SELECT id, name, email FROM leads
         WHERE email IS NOT NULL AND email <> '' AND status::text <> 'venda_perdida'
           AND COALESCE("naoPerturbe", false) = false AND "emailCampanhaEm" IS NULL
+          AND lower(trim(email)) NOT IN (SELECT email FROM campanha_envios)
         ORDER BY "createdAt" DESC`
     );
     const vistos = new Set<string>();
@@ -154,6 +155,10 @@ export class CampanhaService {
           const lote = p.slice(i, i + 50);
           await this.enviar(lote.map((l) => ({ to: l.email.trim(), nome: primeiroNome(l.name), leadId: l.id })));
           await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id = ANY($1)`, [lote.map((l) => l.id)]);
+          await this.leadsRepo.query(
+            `INSERT INTO campanha_envios (email) SELECT unnest($1::varchar[]) ON CONFLICT DO NOTHING`,
+            [lote.map((l) => l.email.trim().toLowerCase())]
+          );
           enviados += lote.length;
           await new Promise((r) => setTimeout(r, 30_000));
         }
@@ -211,8 +216,8 @@ export class CampanhaService {
   /** Painel da campanha (Diretor): envio, entregas, descadastros e os LEADS QUE VIERAM do e-mail. */
   async painel() {
     const [t] = await this.leadsRepo.query(
-      `SELECT count(*) FILTER (WHERE "emailCampanhaEm" IS NOT NULL)::int AS enviados,
-              min("emailCampanhaEm") AS inicio, max("emailCampanhaEm") AS ultimo,
+      `SELECT (SELECT count(*) FROM campanha_envios)::int AS enviados,
+              (SELECT min("enviadoEm") FROM campanha_envios) AS inicio, (SELECT max("enviadoEm") FROM campanha_envios) AS ultimo,
               count(*) FILTER (WHERE "remarketingEm" IS NOT NULL)::int AS vieram,
               count(*) FILTER (WHERE "emailSairEm" IS NOT NULL)::int AS descadastros
          FROM leads`
