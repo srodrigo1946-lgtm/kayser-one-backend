@@ -76,6 +76,7 @@ Não quer mais receber? <a href="${sairUrl}" style="color:#777">Cancelar o receb
 export class CampanhaService {
   private readonly logger = new Logger(CampanhaService.name);
   private rodando = false;
+  private motivoParada: string | null = null;
 
   constructor(
     @InjectRepository(Lead) private readonly leadsRepo: Repository<Lead>,
@@ -145,6 +146,7 @@ export class CampanhaService {
     if (this.rodando) return { ok: false, motivo: "Já está enviando." };
     const p = await this.publico();
     this.rodando = true;
+    this.motivoParada = null;
     void (async () => {
       let enviados = 0;
       try {
@@ -156,7 +158,9 @@ export class CampanhaService {
           await new Promise((r) => setTimeout(r, 30_000));
         }
       } catch (err) {
-        this.logger.warn(`Campanha Barra Olímpica parou em ${enviados}/${p.length}: ${(err as Error).message}`);
+        const msg = (err as Error).message;
+        this.motivoParada = /quota/i.test(msg) ? "Cota do plano do Resend acabou (grátis = 100 por dia)." : msg.slice(0, 200);
+        this.logger.warn(`Campanha Barra Olímpica parou em ${enviados}/${p.length}: ${msg}`);
       } finally {
         this.rodando = false;
         this.logger.log(`Campanha Barra Olímpica: ${enviados}/${p.length} e-mails enviados.`);
@@ -223,6 +227,6 @@ export class CampanhaService {
         WHERE l."remarketingEm" IS NOT NULL ORDER BY l."remarketingEm" DESC LIMIT 300`
     );
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, rodando: this.rodando, etapas, leads, resend: await this.statusResend() };
+    return { ...t, faltam, rodando: this.rodando, motivoParada: this.motivoParada, etapas, leads, resend: await this.statusResend() };
   }
 }
