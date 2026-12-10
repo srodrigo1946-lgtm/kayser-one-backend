@@ -77,6 +77,7 @@ export class SchemaBootstrapService implements OnModuleInit {
       ["leadEmailCampanha", async () => {
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "emailCampanhaEm" timestamp`);
         await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "remarketingEm" timestamptz`);
+        await this.dataSource.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS "emailSairEm" timestamptz`);
       }],
       // Conversa (09/12): quem da equipe enviou cada mensagem.
       ["mensagemEnviadoPor", async () => {

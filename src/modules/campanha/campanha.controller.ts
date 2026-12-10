@@ -17,6 +17,13 @@ export class CampanhaController {
     return this.campanha.previa();
   }
 
+  @Get("barra-olimpica/painel")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  painel() {
+    return this.campanha.painel();
+  }
+
   @Post("barra-olimpica/teste")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.DIRETOR)

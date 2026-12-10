@@ -168,7 +168,61 @@ export class CampanhaService {
   /** Link "cancelar o recebimento" do e-mail: lead sai de campanhas e do follow-up. */
   async sair(leadId: string, t: string) {
     if (!leadId || t !== this.token(leadId)) return false;
-    await this.leadsRepo.query(`UPDATE leads SET "naoPerturbe" = true WHERE id::text = $1`, [leadId]);
+    await this.leadsRepo.query(`UPDATE leads SET "naoPerturbe" = true, "emailSairEm" = COALESCE("emailSairEm", now()) WHERE id::text = $1`, [leadId]);
     return true;
+  }
+
+  // Entregas no Resend (lista os e-mails enviados e conta o último evento). Guardado 10 min.
+  private resendCache: { em: number; dados: Record<string, number> | null } = { em: 0, dados: null };
+  private async statusResend(): Promise<Record<string, number> | null> {
+    if (Date.now() - this.resendCache.em < 10 * 60_000) return this.resendCache.dados;
+    const apiKey = this.config.get<string>("RESEND_API_KEY");
+    if (!apiKey) return null;
+    const conta: Record<string, number> = {};
+    try {
+      let after = "";
+      for (let i = 0; i < 150; i++) {
+        const r = await fetch(`https://api.resend.com/emails?limit=100${after ? `&after=${after}` : ""}`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+        if (!r.ok) throw new Error(`Resend ${r.status}`);
+        const j: any = await r.json();
+        for (const e of j.data ?? []) {
+          if (!String(e.subject || "").includes("Barra Olímpica")) continue;
+          const ev = String(e.last_event || "enviado");
+          conta[ev] = (conta[ev] ?? 0) + 1;
+        }
+        if (!j.has_more || !j.data?.length) break;
+        after = j.data[j.data.length - 1].id;
+        await new Promise((res) => setTimeout(res, 600)); // Resend: 2 req/s
+      }
+      this.resendCache = { em: Date.now(), dados: conta };
+    } catch (err) {
+      this.logger.warn(`Painel campanha: Resend indisponível (${(err as Error).message})`);
+      this.resendCache = { em: Date.now(), dados: null };
+    }
+    return this.resendCache.dados;
+  }
+
+  /** Painel da campanha (Diretor): envio, entregas, descadastros e os LEADS QUE VIERAM do e-mail. */
+  async painel() {
+    const [t] = await this.leadsRepo.query(
+      `SELECT count(*) FILTER (WHERE "emailCampanhaEm" IS NOT NULL)::int AS enviados,
+              min("emailCampanhaEm") AS inicio, max("emailCampanhaEm") AS ultimo,
+              count(*) FILTER (WHERE "remarketingEm" IS NOT NULL)::int AS vieram,
+              count(*) FILTER (WHERE "emailSairEm" IS NOT NULL)::int AS descadastros
+         FROM leads`
+    );
+    const etapas = await this.leadsRepo.query(
+      `SELECT status::text AS etapa, count(*)::int AS n FROM leads WHERE "remarketingEm" IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`
+    );
+    const leads = await this.leadsRepo.query(
+      `SELECT l.id, l.name AS nome, l.status::text AS etapa, l."remarketingEm" AS "vieramEm", u.name AS corretor,
+              EXISTS (SELECT 1 FROM lead_queue_assignments a WHERE a."leadId"::text = l.id::text AND a.status = 'aguardando') AS "comIa"
+         FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        WHERE l."remarketingEm" IS NOT NULL ORDER BY l."remarketingEm" DESC LIMIT 300`
+    );
+    const faltam = (await this.publico()).length;
+    return { ...t, faltam, rodando: this.rodando, etapas, leads, resend: await this.statusResend() };
   }
 }
