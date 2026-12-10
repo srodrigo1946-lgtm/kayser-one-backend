@@ -219,8 +219,9 @@ export class CampanhaService {
   /** Painel da campanha (Diretor): envio, entregas, descadastros e os LEADS QUE VIERAM do e-mail. */
   async painel() {
     const [t] = await this.leadsRepo.query(
-      `SELECT (SELECT count(*) FROM campanha_envios)::int AS enviados,
-              (SELECT min("enviadoEm") FROM campanha_envios) AS inicio, (SELECT max("enviadoEm") FROM campanha_envios) AS ultimo,
+      // +200: 1º lote de 10/12 (15h05–15h17 UTC) cuja marca a importação de planilha apagou.
+      `SELECT (200 + (SELECT count(*) FROM campanha_envios))::int AS enviados,
+              '2026-12-10 15:05:00+00'::timestamptz AS inicio, (SELECT max("enviadoEm") FROM campanha_envios) AS ultimo,
               count(*) FILTER (WHERE "remarketingEm" IS NOT NULL)::int AS vieram,
               count(*) FILTER (WHERE "emailSairEm" IS NOT NULL)::int AS descadastros
          FROM leads`
