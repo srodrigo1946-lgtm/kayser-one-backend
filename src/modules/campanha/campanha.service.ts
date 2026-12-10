@@ -1,10 +1,14 @@
 import { Injectable, Logger, BadRequestException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { createHmac } from "crypto";
 import { Lead } from "../leads/lead.entity";
 import { User } from "../users/user.entity";
+import { telefoneBloqueado } from "../leads/bloqueio";
+import { telefoneWhatsapp, variacoesTelefone } from "../meta-forms/meta-forms.service";
+import { ConversationsService } from "../conversations/conversations.service";
+import { LeadQueueService } from "../lead-queue/lead-queue.service";
 
 const SITE = "https://www.kayserone.com.br";
 const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
@@ -22,12 +26,12 @@ const primeiroNome = (n?: string | null) => {
 };
 
 /** E-mail de remarketing Barra Olímpica (10/12): vídeo (abre do e-mail), vitrine e WhatsApp. */
-export const DESTINOS: Record<string, string> = { video: VIDEO, vitrine: VITRINE, whats: WHATS, abriu: CAPA };
+export const DESTINOS: Record<string, string> = { video: VIDEO, vitrine: VITRINE, whats: WHATS, abriu: CAPA, form: `${SITE}/barra-olimpica` };
 
 export function htmlBarraOlimpica(nome: string, sairUrl: string, leadId?: string) {
   // Com leadId, os links passam pelo K1 (conta aberturas/cliques e redireciona). 11/12.
   const ev = (k: string) => (leadId ? `${API}/campanha/ev?l=${encodeURIComponent(leadId)}&k=${k}` : DESTINOS[k]);
-  const [VIDEO, VITRINE, WHATS, CAPA] = [ev("video"), ev("vitrine"), ev("whats"), ev("abriu")];
+  const [VIDEO, VITRINE, WHATS, CAPA, FORM] = [ev("video"), ev("vitrine"), ev("whats"), ev("abriu"), ev("form")];
   const ola = nome ? `Olá, ${esc(nome)}!` : "Olá!";
   const botao = (href: string, txt: string, fundo: string, cor: string) =>
     `<a href="${href}" style="display:block;background:${fundo};color:${cor};text-decoration:none;font-weight:bold;font-size:16px;padding:14px 20px;border-radius:10px;text-align:center;margin:10px 0">${txt}</a>`;
@@ -55,6 +59,7 @@ Na Barra Olímpica temos <b>apartamentos prontos para morar</b> e também <b>lan
 </p>
 </td></tr>
 <tr><td style="padding:16px 28px 8px">
+${botao(FORM, "📝 Quero receber opções (formulário rápido)", "#facc15", "#0a0a0a")}
 ${botao(VIDEO, "▶ Assistir ao vídeo", "#facc15", "#0a0a0a")}
 ${botao(VITRINE, "Ver todos os imóveis na vitrine", "#0a0a0a", "#facc15")}
 ${botao(WHATS, "Agendar visita pelo WhatsApp", "#25d366", "#ffffff")}
@@ -85,7 +90,9 @@ export class CampanhaService {
 
   constructor(
     @InjectRepository(Lead) private readonly leadsRepo: Repository<Lead>,
-    private readonly config: ConfigService
+    private readonly config: ConfigService,
+    private readonly conversations: ConversationsService,
+    private readonly leadQueue: LeadQueueService
   ) {}
 
   private token(leadId: string) {
@@ -223,13 +230,56 @@ export class CampanhaService {
 
   /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */
   async evento(leadId: string, k: string): Promise<string> {
-    const destino = DESTINOS[k] ?? SITE;
+    // Formulário leva o leadId junto: quem preencher é o mesmo lead do e-mail.
+    const destino = k === "form" && leadId && leadId !== "teste" ? `${DESTINOS.form}?l=${encodeURIComponent(leadId)}` : DESTINOS[k] ?? SITE;
     if (leadId && leadId !== "teste" && DESTINOS[k]) {
       await this.leadsRepo
         .query(`INSERT INTO campanha_eventos ("leadId", tipo) VALUES ($1, $2)`, [leadId.slice(0, 64), k])
         .catch(() => undefined);
     }
     return destino;
+  }
+
+  /**
+   * Formulário do e-mail (10/12): nome, telefone, bairro de interesse e renda bruta → lead no K1
+   * (o mesmo do e-mail, ou acha pelo telefone, ou cria) → FILA NORMAL. Público (sem login).
+   */
+  async formulario(d: { leadId?: string; nome: string; telefone: string; bairro: string; renda: string }) {
+    const nome = (d.nome || "").trim().slice(0, 120);
+    const phone = telefoneWhatsapp((d.telefone || "").replace(/\D/g, ""));
+    if (nome.length < 2 || phone.replace(/\D/g, "").length < 10) throw new BadRequestException("Preencha nome e telefone com DDD.");
+    if (await telefoneBloqueado(this.leadsRepo.manager, phone)) return { ok: true };
+    const bairro = (d.bairro || "").trim().slice(0, 120);
+    const rendaTxt = (d.renda || "").trim().slice(0, 60);
+    // "5.000,50" / "R$ 8 mil" → número (o texto original vai nas observações).
+    const n = parseFloat(rendaTxt.replace(/[^\d,]/g, "").replace(",", "."));
+    const renda = Number.isFinite(n) ? (/mil/i.test(rendaTxt) && n < 1000 ? n * 1000 : n) : null;
+    const nota = `📧 Formulário do e-mail Barra Olímpica (${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}) — Bairro: ${bairro || "—"} · Renda bruta: ${rendaTxt || "—"}`;
+
+    const porId = d.leadId && /^[0-9a-f-]{36}$/i.test(d.leadId) ? await this.leadsRepo.findOne({ where: { id: d.leadId } }) : null;
+    let lead = porId ?? (await this.leadsRepo.findOne({ where: [{ phone: In(variacoesTelefone(phone)) }, { whatsapp: In(variacoesTelefone(phone)) }] }));
+    if (lead) {
+      await this.leadsRepo.update(lead.id, {
+        ...(lead.whatsapp ? {} : { whatsapp: phone }),
+        ...(bairro ? { bairro } : {}),
+        ...(renda ? { renda } : {}),
+        observacoes: [lead.observacoes, nota].filter(Boolean).join("\n"),
+        remarketingEm: lead.remarketingEm ?? new Date(),
+      } as any);
+    } else {
+      lead = await this.leadsRepo.save(
+        this.leadsRepo.create({
+          name: nome, phone, whatsapp: phone, origem: "email_campanha", source: "email_campanha",
+          campanha: "E-mail Barra Olímpica", bairro: bairro || undefined, renda: renda ?? undefined,
+          observacoes: nota, remarketingEm: new Date(),
+        } as Partial<Lead>) as Lead
+      );
+    }
+    const conv = await this.conversations.findOrCreateByPhone(lead.whatsapp || phone);
+    if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
+    await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id });
+    this.logger.log(`Campanha: formulário do e-mail → lead ${lead.id} na fila normal.`);
+    return { ok: true };
   }
 
   /**

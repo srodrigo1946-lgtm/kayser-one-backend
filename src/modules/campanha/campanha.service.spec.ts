@@ -1,4 +1,38 @@
-import { htmlBarraOlimpica } from "./campanha.service";
+import { CampanhaService, htmlBarraOlimpica } from "./campanha.service";
+
+describe("formulário do e-mail → fila normal", () => {
+  const montar = (existente: any) => {
+    const leadsRepo: any = {
+      manager: { query: jest.fn().mockResolvedValue([]) },
+      findOne: jest.fn().mockResolvedValue(existente),
+      update: jest.fn(),
+      create: jest.fn((x) => x),
+      save: jest.fn(async (x) => ({ id: "novo", ...x })),
+    };
+    const conversations: any = { findOrCreateByPhone: jest.fn().mockResolvedValue({ id: "cv", leadId: null }), setLead: jest.fn() };
+    const leadQueue: any = { enqueueLead: jest.fn() };
+    const s = new CampanhaService(leadsRepo, { get: () => "" } as any, conversations, leadQueue);
+    return { s, leadsRepo, conversations, leadQueue };
+  };
+  const dados = { nome: "Maria", telefone: "(21) 99999-1234", bairro: "Barra Olímpica", renda: "R$ 8.000" };
+
+  it("lead novo: cria com bairro/renda e entra na fila normal", async () => {
+    const m = montar(null);
+    await m.s.formulario(dados);
+    expect(m.leadsRepo.save.mock.calls[0][0]).toMatchObject({ name: "Maria", bairro: "Barra Olímpica", renda: 8000 });
+    expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "novo" });
+  });
+  it("lead do e-mail já existe: atualiza e enfileira", async () => {
+    const m = montar({ id: "l1", whatsapp: "21999991234", observacoes: "antiga" });
+    await m.s.formulario({ ...dados, leadId: "11111111-1111-1111-1111-111111111111" });
+    expect(m.leadsRepo.save).not.toHaveBeenCalled();
+    expect(m.leadsRepo.update.mock.calls[0][1].observacoes).toContain("Renda bruta: R$ 8.000");
+    expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1" });
+  });
+  it("recusa sem telefone", async () => {
+    await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();
+  });
+});
 import { ehRespostaCampanha } from "../whatsapp/whatsapp-flow.service";
 
 describe("ehRespostaCampanha (botão WhatsApp do e-mail → IA e depois fila normal)", () => {
@@ -29,6 +63,10 @@ describe("htmlBarraOlimpica (e-mail remarketing 10/12)", () => {
     const h = htmlBarraOlimpica("Ana", "u", "abc");
     for (const k of ["video", "vitrine", "whats", "abriu"]) expect(h).toContain(`/campanha/ev?l=abc&k=${k}`);
     expect(h).not.toContain("wa.me");
+  });
+  it("tem o botão do formulário", () => {
+    expect(html).toContain("https://www.kayserone.com.br/barra-olimpica");
+    expect(htmlBarraOlimpica("Ana", "u", "abc")).toContain("/campanha/ev?l=abc&k=form");
   });
   it("escapa o nome", () => {
     expect(htmlBarraOlimpica("<b>", "u")).toContain("Olá, &lt;b&gt;!");

@@ -1,11 +1,20 @@
-import { Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
-import { SkipThrottle } from "@nestjs/throttler";
+import { SkipThrottle, Throttle } from "@nestjs/throttler";
+import { IsOptional, IsString, MaxLength } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
 import { CampanhaService } from "./campanha.service";
+
+class FormularioDto {
+  @IsOptional() @IsString() @MaxLength(64) leadId?: string;
+  @IsString() @MaxLength(120) nome: string;
+  @IsString() @MaxLength(30) telefone: string;
+  @IsOptional() @IsString() @MaxLength(120) bairro: string;
+  @IsOptional() @IsString() @MaxLength(60) renda: string;
+}
 
 @Controller("campanha")
 export class CampanhaController {
@@ -46,6 +55,13 @@ export class CampanhaController {
   @Roles(UserRole.DIRETOR)
   disparar() {
     return this.campanha.disparar();
+  }
+
+  /** Público: formulário do e-mail (nome, telefone, bairro, renda) → lead na fila normal. */
+  @Post("formulario")
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  formulario(@Body() dto: FormularioDto) {
+    return this.campanha.formulario(dto);
   }
 
   /** Público: abertura (capa) e cliques do e-mail → grava e redireciona pro destino fixo. */
