@@ -3,6 +3,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
 import { In, Repository } from "typeorm";
 import { createHmac } from "crypto";
+import { Cron } from "@nestjs/schedule";
 import { Lead } from "../leads/lead.entity";
 import { User } from "../users/user.entity";
 import { telefoneBloqueado } from "../leads/bloqueio";
@@ -226,6 +227,17 @@ export class CampanhaService {
       this.resendCache = { em: Date.now(), dados: null };
     }
     return this.resendCache.dados;
+  }
+
+  /**
+   * Retoma sozinho todo dia às 9h (Rodrigo 10/12: "continua zero"): manda o que a cota do Resend
+   * deixar (grátis ≈ 100/dia) e para; com plano pago, vai até o fim. Quem já recebeu não recebe de novo.
+   */
+  @Cron("0 9 * * *", { timeZone: "America/Sao_Paulo" })
+  async retomarDiario() {
+    if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
+    this.logger.log("Campanha Barra Olímpica: retomada automática das 9h.");
+    await this.disparar();
   }
 
   /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */
