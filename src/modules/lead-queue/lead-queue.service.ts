@@ -977,8 +977,9 @@ export class LeadQueueService {
       // Por corretor: quantos leads REAIS (distintos) cada um ATENDEU.
       const atendidoSets: Record<string, Set<string>> = {};
       for (const a of rows) {
-        if (a.status !== "atendido" || !a.assignedToId) continue;
-        (atendidoSets[a.assignedToId] ??= new Set()).add(a.conversationId);
+        if (a.status !== "atendido") continue;
+        // Sem corretor = a IA atendeu (janela da IA na Fila SDR) → aparece como "ia".
+        (atendidoSets[a.assignedToId || "ia"] ??= new Set()).add(a.conversationId);
       }
       const porCargo: Record<string, number> = {};
       for (const [id, set] of Object.entries(atendidoSets)) porCargo[id] = set.size;
@@ -987,11 +988,19 @@ export class LeadQueueService {
     // Leads segurados esperando abrir o turno (não limita por dia — persistem até distribuir).
     const aguardando = await this.assignRepo.count({ where: { status: "aguardando" } });
     // Fila normal e Fila SWAT contadas separadas (Rodrigo 22/11).
+    // Leads REAIS, sem passagens (Rodrigo 10/12): cada cliente conta 1x, só na fila onde TERMINOU
+    // (ex.: SDR → fila normal conta só na normal). Assim a soma das filas fecha com o Painel.
+    const filaDe = (a: LeadQueueAssignment) => (a.swat ? "swat" : a.sdr ? "sdr" : "normal");
+    const chave = (a: LeadQueueAssignment) => a.leadId || a.conversationId;
+    const ondeTerminou = new Map<string, string>();
+    for (const a of [...list].sort((x, y) => +new Date(x.assignedAt) - +new Date(y.assignedAt))) ondeTerminou.set(chave(a), filaDe(a));
+    const daFila = (f: string) => list.filter((a) => filaDe(a) === f && ondeTerminou.get(chave(a)) === f);
     return {
-      ...metricas(list.filter((a) => !a.swat && !a.sdr)),
+      ...metricas(daFila("normal")),
+      leadsReais: ondeTerminou.size,
       aguardando,
-      swat: metricas(list.filter((a) => !!a.swat)),
-      sdr: metricas(list.filter((a) => !!a.sdr)),
+      swat: metricas(daFila("swat")),
+      sdr: metricas(daFila("sdr")),
     };
   }
 
