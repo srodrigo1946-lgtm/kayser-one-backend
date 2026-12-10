@@ -22,7 +22,12 @@ const primeiroNome = (n?: string | null) => {
 };
 
 /** E-mail de remarketing Barra Olímpica (10/12): vídeo (abre do e-mail), vitrine e WhatsApp. */
-export function htmlBarraOlimpica(nome: string, sairUrl: string) {
+export const DESTINOS: Record<string, string> = { video: VIDEO, vitrine: VITRINE, whats: WHATS, abriu: CAPA };
+
+export function htmlBarraOlimpica(nome: string, sairUrl: string, leadId?: string) {
+  // Com leadId, os links passam pelo K1 (conta aberturas/cliques e redireciona). 11/12.
+  const ev = (k: string) => (leadId ? `${API}/campanha/ev?l=${encodeURIComponent(leadId)}&k=${k}` : DESTINOS[k]);
+  const [VIDEO, VITRINE, WHATS, CAPA] = [ev("video"), ev("vitrine"), ev("whats"), ev("abriu")];
   const ola = nome ? `Olá, ${esc(nome)}!` : "Olá!";
   const botao = (href: string, txt: string, fundo: string, cor: string) =>
     `<a href="${href}" style="display:block;background:${fundo};color:${cor};text-decoration:none;font-weight:bold;font-size:16px;padding:14px 20px;border-radius:10px;text-align:center;margin:10px 0">${txt}</a>`;
@@ -126,7 +131,7 @@ export class CampanhaService {
           from: FROM,
           to: [d.to],
           subject: `${d.nome ? d.nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`,
-          html: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId)),
+          html: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId), d.leadId),
           headers: { "List-Unsubscribe": `<${this.sairUrl(d.leadId)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         }))
       ),
@@ -216,6 +221,17 @@ export class CampanhaService {
     return this.resendCache.dados;
   }
 
+  /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */
+  async evento(leadId: string, k: string): Promise<string> {
+    const destino = DESTINOS[k] ?? SITE;
+    if (leadId && leadId !== "teste" && DESTINOS[k]) {
+      await this.leadsRepo
+        .query(`INSERT INTO campanha_eventos ("leadId", tipo) VALUES ($1, $2)`, [leadId.slice(0, 64), k])
+        .catch(() => undefined);
+    }
+    return destino;
+  }
+
   /** Painel da campanha (Diretor): envio, entregas, descadastros e os LEADS QUE VIERAM do e-mail. */
   async painel() {
     const [t] = await this.leadsRepo.query(
@@ -235,7 +251,15 @@ export class CampanhaService {
          FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
         WHERE l."remarketingEm" IS NOT NULL ORDER BY l."remarketingEm" DESC LIMIT 300`
     );
+    const ev = await this.leadsRepo.query(
+      `SELECT tipo, count(DISTINCT "leadId")::int AS n FROM campanha_eventos GROUP BY tipo`
+    );
+    const [cliq] = await this.leadsRepo.query(
+      `SELECT count(DISTINCT "leadId")::int AS n FROM campanha_eventos WHERE tipo <> 'abriu'`
+    );
+    const eventos: Record<string, number> = { abriu: 0, video: 0, vitrine: 0, whats: 0, clicaram: cliq?.n ?? 0 };
+    for (const e of ev) eventos[e.tipo] = e.n;
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, rodando: this.rodando, motivoParada: this.motivoParada, etapas, leads, resend: await this.statusResend() };
+    return { ...t, faltam, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, resend: await this.statusResend() };
   }
 }

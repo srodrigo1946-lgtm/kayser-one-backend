@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
+import { SkipThrottle } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -36,6 +37,13 @@ export class CampanhaController {
   @Roles(UserRole.DIRETOR)
   disparar() {
     return this.campanha.disparar();
+  }
+
+  /** Público: abertura (capa) e cliques do e-mail → grava e redireciona pro destino fixo. */
+  @Get("ev")
+  @SkipThrottle()
+  async evento(@Query("l") l: string, @Query("k") k: string, @Res() res: Response) {
+    res.redirect(302, await this.campanha.evento(l, k));
   }
 
   /** Público (link do e-mail). GET = clique; POST = descadastro de 1 clique do Gmail. */

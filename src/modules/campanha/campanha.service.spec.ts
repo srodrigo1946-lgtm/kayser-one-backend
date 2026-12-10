@@ -25,6 +25,11 @@ describe("htmlBarraOlimpica (e-mail remarketing 10/12)", () => {
   it("não fala Duet (Rodrigo: só Barra Olímpica)", () => {
     expect(html.toLowerCase()).not.toContain("duet");
   });
+  it("com leadId, links e capa passam pelo contador do K1", () => {
+    const h = htmlBarraOlimpica("Ana", "u", "abc");
+    for (const k of ["video", "vitrine", "whats", "abriu"]) expect(h).toContain(`/campanha/ev?l=abc&k=${k}`);
+    expect(h).not.toContain("wa.me");
+  });
   it("escapa o nome", () => {
     expect(htmlBarraOlimpica("<b>", "u")).toContain("Olá, &lt;b&gt;!");
   });
