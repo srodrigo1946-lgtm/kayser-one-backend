@@ -347,7 +347,18 @@ export class CampanhaService {
          JOIN conversations c ON c."leadId"::text = l.id::text
          JOIN messages m ON m."conversationId"::text = c.id::text AND m.direction = 'in' AND m."createdAt" > ce."enviadoEm"`
     );
+    // Quem abriu/clicou: leads quentes pro corretor chamar. Clicou primeiro, depois o mais recente.
+    const interessados = await this.leadsRepo.query(
+      `SELECT l.id, l.name AS nome, l.phone AS telefone, l.status::text AS etapa, u.name AS corretor,
+              array_agg(DISTINCT e.tipo) AS tipos, max(e.em) AS ultimo, bool_or(e.tipo <> 'abriu') AS clicou,
+              (SELECT c.id FROM conversations c WHERE c."leadId"::text = l.id::text ORDER BY c."updatedAt" DESC LIMIT 1) AS "conversaId"
+         FROM campanha_eventos e
+         JOIN leads l ON l.id::text = e."leadId"
+         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        GROUP BY l.id, u.name
+        ORDER BY bool_or(e.tipo <> 'abriu') DESC, max(e.em) DESC LIMIT 300`
+    );
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, resend: await this.statusResend() };
+    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, resend: await this.statusResend() };
   }
 }
