@@ -74,6 +74,22 @@ export class LeadsController {
     return this.leadsService.statusSemWhatsapp();
   }
 
+  @Get("acentos")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Prévia dos nomes com acento quebrado (HÃ©lia → Hélia) — não altera nada" })
+  acentos() {
+    return this.leadsService.acentosQuebrados(false);
+  }
+
+  @Post("acentos/corrigir")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @ApiOperation({ summary: "Corrige os nomes com acento quebrado — só o Diretor" })
+  corrigirAcentos() {
+    return this.leadsService.acentosQuebrados(true);
+  }
+
   @Post("sem-whatsapp/verificar")
   @UseGuards(RolesGuard)
   @Roles(UserRole.DIRETOR)

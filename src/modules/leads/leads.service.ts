@@ -24,6 +24,7 @@ import { exigirMotivoPerda, zeraContagemNaEtapa } from "./followup-regras";
 import { checarZipBomba } from "../../common/zip-guard";
 import { numerosSemWhatsapp } from "../../common/whatsapp-numeros";
 import { comCodigoBrasil } from "../../common/telefone";
+import { consertaAcento } from "../../common/acento";
 
 /** Cabeçalho normalizado: minúsculo, sem acento, só letras/números ("Nome Completo" → "nomecompleto"). */
 function normCab(h: any): string {
@@ -605,6 +606,21 @@ export class LeadsService {
       }
     })();
     return { rodando: true, verificados: 0, total: comTel.length };
+  }
+
+  /**
+   * Nomes com acento quebrado (11/12): UTF-8 que foi lido como Latin-1 ("HÃ©lia" → "Hélia").
+   * Sem `aplicar` só mostra a prévia; com `aplicar` regrava o nome certo.
+   */
+  async acentosQuebrados(aplicar = false) {
+    const rows: { id: string; name: string }[] = await this.leadsRepo.query(
+      `SELECT id, name FROM leads WHERE name ~ '[ÃÂ][©ª§¡£¢¤¥¦¨«¬®¯°±²³´µ¶·¸¹º»¼½¾¿€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]'`,
+    );
+    const lista = rows
+      .map((r) => ({ id: r.id, de: r.name, para: consertaAcento(r.name) }))
+      .filter((x) => x.para !== x.de);
+    if (aplicar) for (const x of lista) await this.leadsRepo.update(x.id, { name: x.para });
+    return { encontrados: rows.length, corrigiveis: lista.length, aplicado: aplicar, exemplos: lista.slice(0, 30) };
   }
 
   /** Andamento + prévia da verificação. */
