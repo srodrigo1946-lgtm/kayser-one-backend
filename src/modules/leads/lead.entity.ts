@@ -8,6 +8,7 @@ import {
   JoinColumn,
 } from "typeorm";
 import { User } from "../users/user.entity";
+import { consertaAcento } from "../../common/acento";
 
 // Origem de criação do lead — usada para escopar automações (ex.: follow-up).
 export enum LeadSource {
@@ -39,7 +40,8 @@ export class Lead {
   @PrimaryGeneratedColumn("uuid")
   id: string;
 
-  @Column()
+  // Conserta acento quebrado na gravação ("HÃ©lia" → "Hélia"), venha de planilha, time ou formulário.
+  @Column({ transformer: { to: (v: any) => (typeof v === "string" ? consertaAcento(v) : v), from: (v: any) => v } })
   name: string;
 
   @Column()
