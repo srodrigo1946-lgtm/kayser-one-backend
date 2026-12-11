@@ -343,7 +343,7 @@ export class DashboardService {
     if (!ids.length) return { pessoas: [], esperando: [] };
     const { dia } = iniciosSP();
     const fim = new Date(dia.getTime() + 86_400_000);
-    const [checkins, visitas, ultimas, esperando, funis] = await Promise.all([
+    const [checkins, visitas, ultimas, esperando, funis, perdas] = await Promise.all([
       this.leadsRepo.query(
         `SELECT DISTINCT ON ("userId") "userId", "standNome", "saiuEm" FROM plantao_checkins
           WHERE data = $1 AND "userId" = ANY($2) ORDER BY "userId", "createdAt" DESC`,
@@ -377,7 +377,17 @@ export class DashboardService {
            FROM leads WHERE "responsavelId"::text = ANY($1) GROUP BY 1, 2`,
         [ids],
       ),
+      // Perdas por automação nos últimos 30 dias (mesmas regras do relatório dos gerentes).
+      this.leadsRepo.query(
+        `SELECT u.id::text AS "userId",
+           (SELECT count(DISTINCT a."leadId") FROM lead_queue_assignments a WHERE a."assignedToId" = u.id::text AND a.status = 'expirado' AND a."assignedAt" > NOW() - INTERVAL '30 days')::int AS fila,
+           (SELECT count(*) FROM leads l WHERE l."bolsaoDeId" = u.id::text AND l."bolsaoEm" > NOW() - INTERVAL '30 days')::int AS bolsao,
+           (SELECT count(*) FROM leads l WHERE l."perdaCorretorId"::text = u.id::text AND l."perdaEm" > NOW() - INTERVAL '30 days')::int AS "semInteresse"
+         FROM users u WHERE u.id::text = ANY($1)`,
+        [ids],
+      ),
     ]);
+    const perdeu = new Map<string, any>((perdas as any[]).map((r) => [r.userId, { fila: r.fila, bolsao: r.bolsao, semInteresse: r.semInteresse }]));
     const funil = new Map<string, Record<string, number>>();
     for (const f of funis as any[]) funil.set(f.userId, { ...(funil.get(f.userId) ?? {}), [f.etapa]: f.n });
     const ck = new Map<string, any>(checkins.map((c: any) => [String(c.userId), c]));
@@ -394,6 +404,7 @@ export class DashboardService {
           visitasHoje: vis.get(p.id) ?? 0,
           ultimaMsgEm: ult.get(p.id) ?? null,
           funil: funil.get(p.id) ?? {},
+          perdeu: perdeu.get(p.id) ?? { fila: 0, bolsao: 0, semInteresse: 0 },
         };
       }),
       esperando,
