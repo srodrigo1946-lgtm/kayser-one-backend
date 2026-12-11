@@ -343,7 +343,7 @@ export class DashboardService {
     if (!ids.length) return { pessoas: [], esperando: [] };
     const { dia } = iniciosSP();
     const fim = new Date(dia.getTime() + 86_400_000);
-    const [checkins, visitas, ultimas, esperando] = await Promise.all([
+    const [checkins, visitas, ultimas, esperando, funis] = await Promise.all([
       this.leadsRepo.query(
         `SELECT DISTINCT ON ("userId") "userId", "standNome", "saiuEm" FROM plantao_checkins
           WHERE data = $1 AND "userId" = ANY($2) ORDER BY "userId", "createdAt" DESC`,
@@ -371,7 +371,15 @@ export class DashboardService {
         [ids],
       ),
       this.semResposta(ids, 30),
+      // Funil da pessoa (11/12): clientes dela por etapa — aparece ao clicar no cartão.
+      this.leadsRepo.query(
+        `SELECT "responsavelId"::text AS "userId", status::text AS etapa, COUNT(*)::int AS n
+           FROM leads WHERE "responsavelId"::text = ANY($1) GROUP BY 1, 2`,
+        [ids],
+      ),
     ]);
+    const funil = new Map<string, Record<string, number>>();
+    for (const f of funis as any[]) funil.set(f.userId, { ...(funil.get(f.userId) ?? {}), [f.etapa]: f.n });
     const ck = new Map<string, any>(checkins.map((c: any) => [String(c.userId), c]));
     const vis = new Map<string, number>(visitas.map((v: any) => [v.userId, v.n]));
     const ult = new Map<string, Date>(ultimas.map((u: any) => [u.userId, u.em]));
@@ -385,6 +393,7 @@ export class DashboardService {
           esperando: esperando.filter((e) => e.responsavelId === p.id).length,
           visitasHoje: vis.get(p.id) ?? 0,
           ultimaMsgEm: ult.get(p.id) ?? null,
+          funil: funil.get(p.id) ?? {},
         };
       }),
       esperando,
