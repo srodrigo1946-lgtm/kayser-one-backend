@@ -153,6 +153,8 @@ export class ReengajamentoService {
           // Lead com o gestor OU já repartido pra um corretor dele na planilha — a IA chama do mesmo jeito.
           `SELECT l.id, l.name, l.phone, l.whatsapp, l.empreendimento, l."filaEquipeId", l."responsavelId"::text AS "responsavelId" FROM leads l
              JOIN fila_equipe f ON f."gestorId" = l."filaEquipeId" AND f.ativo = true
+             -- Dono da fila que virou corretor (ex.: Isaac 12/12) não chama mais: a fila sai da lista do Diretor.
+             JOIN users g ON g.id::text = f."gestorId" AND g.role::text <> 'corretor' AND g.active = true
             WHERE l."reengajadoEm" IS NULL AND l."naoPerturbe" = false
             -- Alterna entre os gestores (1 de cada, depois o 2º de cada...): a planilha grande não trava as outras.
             ORDER BY ROW_NUMBER() OVER (PARTITION BY l."filaEquipeId" ORDER BY l."createdAt"), l."createdAt" ASC LIMIT $1`,
