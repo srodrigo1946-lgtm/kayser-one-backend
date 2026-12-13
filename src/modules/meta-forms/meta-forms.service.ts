@@ -343,7 +343,12 @@ export class MetaFormsService {
     }
     const existente = await this.leadsRepo.findOne({ where: [{ phone: In(tels) }, { whatsapp: In(tels) }] });
     if (existente) {
-      this.logger.log(`Formulário: ${dados.phone} já é lead (${existente.id}) — ignorado.`);
+      // Já é lead: continua com o dono de origem (Rodrigo 13/12) — só anota que voltou por este formulário.
+      const nota = `🔁 Voltou pelo formulário "${dados.formulario || "—"}" em ${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`;
+      await this.leadsRepo
+        .update(existente.id, { observacoes: [existente.observacoes, nota, ...(dados.respostas ?? [])].filter(Boolean).join("\n") } as any)
+        .catch(() => undefined);
+      this.logger.log(`Formulário: ${dados.phone} já é lead (${existente.id}) — fica com o dono, anotado.`);
       return false;
     }
     // Só entra no K1 lead que tem WhatsApp (regra do Rodrigo; Evolution fora = deixa entrar).

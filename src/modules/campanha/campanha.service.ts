@@ -289,6 +289,8 @@ export class CampanhaService {
     }
     const conv = await this.conversations.findOrCreateByPhone(lead.whatsapp || phone);
     if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
+    // Já tem dono (Rodrigo 13/12) → volta pro dono de origem; sem dono → fila normal.
+    if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id)) return { ok: true };
     await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id });
     this.logger.log(`Campanha: formulário do e-mail → lead ${lead.id} na fila normal.`);
     return { ok: true };

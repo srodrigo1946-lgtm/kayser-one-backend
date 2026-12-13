@@ -1,7 +1,7 @@
 import { CampanhaService, htmlBarraOlimpica } from "./campanha.service";
 
 describe("formulário do e-mail → fila normal", () => {
-  const montar = (existente: any) => {
+  const montar = (existente: any, temDono = false) => {
     const leadsRepo: any = {
       manager: { query: jest.fn().mockResolvedValue([]) },
       findOne: jest.fn().mockResolvedValue(existente),
@@ -10,7 +10,7 @@ describe("formulário do e-mail → fila normal", () => {
       save: jest.fn(async (x) => ({ id: "novo", ...x })),
     };
     const conversations: any = { findOrCreateByPhone: jest.fn().mockResolvedValue({ id: "cv", leadId: null }), setLead: jest.fn() };
-    const leadQueue: any = { enqueueLead: jest.fn() };
+    const leadQueue: any = { enqueueLead: jest.fn(), devolverAoDono: jest.fn().mockResolvedValue(temDono) };
     const s = new CampanhaService(leadsRepo, { get: () => "" } as any, conversations, leadQueue);
     return { s, leadsRepo, conversations, leadQueue };
   };
@@ -28,6 +28,12 @@ describe("formulário do e-mail → fila normal", () => {
     expect(m.leadsRepo.save).not.toHaveBeenCalled();
     expect(m.leadsRepo.update.mock.calls[0][1].observacoes).toContain("Renda bruta: R$ 8.000");
     expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1" });
+  });
+  it("lead que já tem dono (corretor ou gerente): volta pro dono, não entra na fila", async () => {
+    const m = montar({ id: "l1", whatsapp: "21999991234", responsavelId: "c1" }, true);
+    await m.s.formulario({ ...dados, leadId: "11111111-1111-1111-1111-111111111111" });
+    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1");
+    expect(m.leadQueue.enqueueLead).not.toHaveBeenCalled();
   });
   it("recusa sem telefone", async () => {
     await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();

@@ -682,6 +682,8 @@ export class LeadQueueService {
    * pra FILA NORMAL depois — mesmo que o lead já tenha corretor (pedido do Rodrigo).
    */
   async campanhaIaDepoisFila(conversationId: string, leadId: string) {
+    // Lead que já tem dono (Rodrigo 13/12): volta pro DONO DE ORIGEM, não vai pra fila.
+    if (await this.devolverAoDono(conversationId, leadId)) return;
     if (await this.assignRepo.count({ where: { conversationId, status: "aguardando" } })) return;
     await this.assignRepo.update({ conversationId, status: "pendente" } as any, { status: "expirado" } as any);
     await this.leadsRepo.update(leadId, { sdr: false, swat: false, remarketingEm: new Date() } as any);
@@ -697,6 +699,21 @@ export class LeadQueueService {
       })
     );
     this.logger.log(`Campanha: ${conversationId} → IA atende ${IA_SDR_MIN} min, depois fila normal.`);
+  }
+
+  /**
+   * Dono de origem (Rodrigo 13/12): lead que já é de um corretor/gestor ativo (não o Diretor) e
+   * volta pela campanha (WhatsApp do e-mail, formulário) fica com ELE — a conversa vai pro dono,
+   * ganha o selo de remarketing e não entra na fila. Devolve true se tinha dono.
+   */
+  async devolverAoDono(conversationId: string | null, leadId: string): Promise<boolean> {
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
+    const dono = lead?.responsavelId ? await this.usersRepo.findOne({ where: { id: lead.responsavelId } }) : null;
+    if (!lead || !dono || !dono.active || dono.role === UserRole.DIRETOR) return false;
+    await this.leadsRepo.update(leadId, { remarketingEm: lead.remarketingEm ?? new Date() } as any);
+    if (conversationId) await this.convRepo.update(conversationId, { assignedToId: dono.id } as any);
+    this.logger.log(`Campanha: lead ${leadId} voltou → fica com o dono de origem ${dono.id}.`);
+    return true;
   }
 
   /** Lead SDR na vez da IA (Rodrigo 01/12): a IA usa o roteiro de agendar no stand. */
