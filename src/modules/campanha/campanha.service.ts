@@ -358,9 +358,15 @@ export class CampanhaService {
          JOIN leads l ON l.id::text = e."leadId"
          LEFT JOIN users u ON u.id::text = l."responsavelId"::text
         GROUP BY l.id, u.name
-        ORDER BY bool_or(e.tipo <> 'abriu') DESC, max(e.em) DESC LIMIT 300`
+        ORDER BY bool_or(e.tipo <> 'abriu') DESC, max(e.em) DESC LIMIT 2000`
+    );
+    // Quem pediu pra sair (19/12: caixa "Pediram pra sair" abre a lista).
+    const sairam = await this.leadsRepo.query(
+      `SELECT l.id, l.name AS nome, l.phone AS telefone, l.status::text AS etapa, u.name AS corretor, l."emailSairEm" AS ultimo
+         FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        WHERE l."emailSairEm" IS NOT NULL ORDER BY l."emailSairEm" DESC LIMIT 500`
     );
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, resend: await this.statusResend() };
+    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, sairam, resend: await this.statusResend() };
   }
 }
