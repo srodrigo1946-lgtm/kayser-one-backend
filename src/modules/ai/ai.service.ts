@@ -262,7 +262,7 @@ ${extraSystem}` : base;
       }
       const semCredito = /credit balance/i.test(String((err as Error).message));
       throw new BadRequestException(
-        semCredito ? "A chave da IA (Claude) está sem crédito — o tradutor volta quando recarregar." : "O tradutor não respondeu agora. Tente de novo em instantes."
+        semCredito ? "A IA está sem crédito — o tradutor volta quando o Diretor recarregar a chave." : "O tradutor não respondeu agora. Tente de novo em instantes."
       );
     }
   }
