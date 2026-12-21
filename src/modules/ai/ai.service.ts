@@ -254,7 +254,10 @@ ${extraSystem}` : base;
         }
       }
       if (openaiKey) {
-        const r: any = await this.chatOpenAI(openaiKey, "gpt-4o-mini", system, msgs).catch(() => null);
+        const r: any = await this.chatOpenAI(openaiKey, "gpt-4o-mini", system, msgs).catch((e) => {
+          this.logger.warn(`Tradutor OpenAI falhou: ${JSON.stringify(e?.response?.data ?? e?.message).slice(0, 200)}`);
+          return null;
+        });
         if (r?.content?.trim()) return r.content.trim();
       }
       const semCredito = /credit balance/i.test(String((err as Error).message));
