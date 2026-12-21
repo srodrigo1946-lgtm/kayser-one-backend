@@ -244,15 +244,23 @@ ${extraSystem}` : base;
             : await this.chatAnthropic(apiKey, model, system, msgs);
       return (r.content || "").trim();
     } catch (err) {
-      // IA da empresa falhou (ex.: sem crédito): tenta o Google, a mesma chave do áudio.
-      const { geminiKey } = await this.chavesAudio();
-      if (!geminiKey) throw err;
-      this.logger.warn(`Tradutor: IA da empresa falhou (${(err as Error).message?.slice(0, 120)}); usando Google.`);
-      for (const m of this.modelosGemini()) {
-        const r: any = await this.chatGemini(geminiKey, m, system, msgs).catch(() => null);
+      // IA da empresa falhou (ex.: sem crédito): tenta as chaves do áudio (Google, depois OpenAI).
+      const { geminiKey, openaiKey } = await this.chavesAudio();
+      this.logger.warn(`Tradutor: IA da empresa falhou (${(err as Error).message?.slice(0, 120)}); tentando chave do áudio.`);
+      if (geminiKey) {
+        for (const m of this.modelosGemini()) {
+          const r: any = await this.chatGemini(geminiKey, m, system, msgs).catch(() => null);
+          if (r?.content?.trim()) return r.content.trim();
+        }
+      }
+      if (openaiKey) {
+        const r: any = await this.chatOpenAI(openaiKey, "gpt-4o-mini", system, msgs).catch(() => null);
         if (r?.content?.trim()) return r.content.trim();
       }
-      throw new BadRequestException("O tradutor não respondeu agora. Tente de novo em instantes.");
+      const semCredito = /credit balance/i.test(String((err as Error).message));
+      throw new BadRequestException(
+        semCredito ? "A chave da IA (Claude) está sem crédito — o tradutor volta quando recarregar." : "O tradutor não respondeu agora. Tente de novo em instantes."
+      );
     }
   }
 
