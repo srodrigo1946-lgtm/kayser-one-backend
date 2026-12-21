@@ -233,15 +233,27 @@ ${extraSystem}` : base;
     const system = exemplo
       ? `Você é um tradutor. Traduza a mensagem do usuário para o MESMO IDIOMA deste texto do cliente: """${exemplo.slice(0, 500)}""". Mantenha o tom e emojis. Responda só com a tradução, sem aspas nem comentários.`
       : "Você é um tradutor. Traduza a mensagem do usuário para português do Brasil. Se já estiver em português, devolva igual. Mantenha emojis. Responda só com a tradução, sem aspas nem comentários.";
-    const { provider, model, apiKey } = await this.resolveConfig();
     const msgs: ChatMessage[] = [{ role: "user", content: t }];
-    const r: any =
-      provider === AiProvider.OPENAI
-        ? await this.chatOpenAI(apiKey, model, system, msgs)
-        : provider === AiProvider.GEMINI
-          ? await this.chatGemini(apiKey, model, system, msgs)
-          : await this.chatAnthropic(apiKey, model, system, msgs);
-    return (r.content || "").trim();
+    try {
+      const { provider, model, apiKey } = await this.resolveConfig();
+      const r: any =
+        provider === AiProvider.OPENAI
+          ? await this.chatOpenAI(apiKey, model, system, msgs)
+          : provider === AiProvider.GEMINI
+            ? await this.chatGemini(apiKey, model, system, msgs)
+            : await this.chatAnthropic(apiKey, model, system, msgs);
+      return (r.content || "").trim();
+    } catch (err) {
+      // IA da empresa falhou (ex.: sem crédito): tenta o Google, a mesma chave do áudio.
+      const { geminiKey } = await this.chavesAudio();
+      if (!geminiKey) throw err;
+      this.logger.warn(`Tradutor: IA da empresa falhou (${(err as Error).message?.slice(0, 120)}); usando Google.`);
+      for (const m of this.modelosGemini()) {
+        const r: any = await this.chatGemini(geminiKey, m, system, msgs).catch(() => null);
+        if (r?.content?.trim()) return r.content.trim();
+      }
+      throw new BadRequestException("O tradutor não respondeu agora. Tente de novo em instantes.");
+    }
   }
 
   private async chatAnthropic(apiKey: string, model: string, system: string, messages: ChatMessage[]) {
