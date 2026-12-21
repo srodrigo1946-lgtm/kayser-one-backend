@@ -158,10 +158,10 @@ export class CampanhaService {
    * Disparo em 2º plano: lotes de 50 a cada 30 s (~6.000/h). Para sozinho se o Resend recusar
    * (ex.: cota do plano) — quem não recebeu fica pendente e o próximo disparo continua dele.
    */
-  async disparar() {
+  async disparar(max?: number) {
     if (this.rodando) return { ok: false, motivo: "Já está enviando." };
     // Não manda o lote da importação 10/12 14h29 (pode repetir pra quem já recebeu) sem nova ordem.
-    const p = (await this.publico()).filter((l: any) => !l.risco);
+    const p = (await this.publico()).filter((l: any) => !l.risco).slice(0, max ?? Infinity);
     this.rodando = true;
     this.motivoParada = null;
     void (async () => {
@@ -233,11 +233,13 @@ export class CampanhaService {
    * Retoma sozinho todo dia às 9h (Rodrigo 10/12: "continua zero"): manda o que a cota do Resend
    * deixar (grátis ≈ 100/dia) e para; com plano pago, vai até o fim. Quem já recebeu não recebe de novo.
    */
-  @Cron("0 9 * * *", { timeZone: "America/Sao_Paulo" })
+  // 21/12: às 10h (depois dos relatórios das 9h/9h30) e no máximo 80 por dia — sobram ~20
+  // da cota grátis do Resend (100/dia) pros e-mails do sistema (relatórios, Tathy, senha).
+  @Cron("0 10 * * *", { timeZone: "America/Sao_Paulo" })
   async retomarDiario() {
     if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
-    this.logger.log("Campanha Barra Olímpica: retomada automática das 9h.");
-    await this.disparar();
+    this.logger.log("Campanha Barra Olímpica: retomada automática das 10h (até 80).");
+    await this.disparar(80);
   }
 
   /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */

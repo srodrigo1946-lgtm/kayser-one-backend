@@ -153,11 +153,11 @@ export class RelatorioGerentesService {
     if (falhas.length) this.logger.warn(`Relatório dos gerentes: ${falhas.length} falha(s): ${falhas.map((x: any) => x.erro).join(" | ").slice(0, 300)}`);
   }
 
-  /** Envio único pedido pelo Rodrigo: hoje, 30/11/2026 às 13h (depois, só as segundas 9h30). */
-  @Cron("0 13 * * *", { timeZone: "America/Sao_Paulo" })
-  async envioUnico3011() {
-    // ponytail: data fixa; apagar este método depois de 30/11/2026.
-    if (hojeSP() === "2026-11-30") await this.segunda();
+  /** Reenvio único 21/12/2026 21h05: às 9h30 a cota diária do Resend já tinha ido na campanha. */
+  @Cron("5 21 * * *", { timeZone: "America/Sao_Paulo" })
+  async reenvio2112() {
+    // ponytail: data fixa; apagar este método depois de 21/12/2026.
+    if (hojeSP() === "2026-12-21") await this.segunda();
   }
 
   /**
