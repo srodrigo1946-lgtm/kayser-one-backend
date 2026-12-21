@@ -223,6 +223,27 @@ ${extraSystem}` : base;
     }
   }
 
+  /**
+   * Tradutor das Conversas ao vivo (21/12): sem `exemplo` → português; com `exemplo`
+   * (mensagem do cliente) → para o idioma do cliente. Usa a IA da empresa.
+   */
+  async traduzir(texto: string, exemplo?: string): Promise<string> {
+    const t = (texto || "").slice(0, 4000);
+    if (!t.trim()) return "";
+    const system = exemplo
+      ? `Você é um tradutor. Traduza a mensagem do usuário para o MESMO IDIOMA deste texto do cliente: """${exemplo.slice(0, 500)}""". Mantenha o tom e emojis. Responda só com a tradução, sem aspas nem comentários.`
+      : "Você é um tradutor. Traduza a mensagem do usuário para português do Brasil. Se já estiver em português, devolva igual. Mantenha emojis. Responda só com a tradução, sem aspas nem comentários.";
+    const { provider, model, apiKey } = await this.resolveConfig();
+    const msgs: ChatMessage[] = [{ role: "user", content: t }];
+    const r: any =
+      provider === AiProvider.OPENAI
+        ? await this.chatOpenAI(apiKey, model, system, msgs)
+        : provider === AiProvider.GEMINI
+          ? await this.chatGemini(apiKey, model, system, msgs)
+          : await this.chatAnthropic(apiKey, model, system, msgs);
+    return (r.content || "").trim();
+  }
+
   private async chatAnthropic(apiKey: string, model: string, system: string, messages: ChatMessage[]) {
     const client = new Anthropic({ apiKey });
     // Modelos novos (Sonnet 5, Opus 4.6+, Fable) pensam antes de responder: o 1º bloco
@@ -370,7 +391,7 @@ ${conversation}` };
         const ext = tipo.includes("mpeg") ? "mp3" : tipo.includes("mp4") ? "m4a" : "ogg";
         form.append("file", new Blob([Buffer.from(base64, "base64")], { type: tipo }), `audio.${ext}`);
         form.append("model", "whisper-1");
-        form.append("language", "pt");
+        // Sem "language": o Whisper detecta o idioma (cliente estrangeiro; o tradutor da tela traduz). 21/12.
         const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
           method: "POST",
           headers: { Authorization: `Bearer ${openaiKey}` },
@@ -401,7 +422,7 @@ ${conversation}` };
                   role: "user",
                   parts: [
                     { inline_data: { mime_type: tipo, data: base64 } },
-                    { text: "Transcreva fielmente este áudio em português do Brasil. Responda SÓ com a transcrição." },
+                    { text: "Transcreva fielmente este áudio no idioma em que foi falado (não traduza). Responda SÓ com a transcrição." },
                   ],
                 },
               ],

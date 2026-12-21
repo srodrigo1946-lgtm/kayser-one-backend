@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Body, Param, UseGuards, Request } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsArray } from "class-validator";
+import { IsArray, IsOptional, IsString, MaxLength } from "class-validator";
 import { AiService } from "./ai.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
@@ -10,6 +10,18 @@ import { UserRole } from "../users/user.entity";
 class ChatDto {
   @IsArray()
   messages: { role: "user" | "assistant"; content: string }[];
+}
+
+class TraduzirDto {
+  @IsString()
+  @MaxLength(4000)
+  texto: string;
+
+  /** Mensagem do cliente: traduz PARA o idioma dela. Sem isso, traduz para português. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  exemplo?: string;
 }
 
 @ApiTags("IA")
@@ -24,6 +36,12 @@ export class AiController {
   // req.user não carrega mais a aiApiKey (select:false) — busca a config pelo id.
   async chat(@Body() dto: ChatDto, @Request() req: any) {
     return this.aiService.chat(dto.messages, await this.aiService.getUserAiConfig(req.user.id));
+  }
+
+  @Post("traduzir")
+  @ApiOperation({ summary: "Tradutor das conversas (qualquer idioma ↔ português)" })
+  async traduzir(@Body() dto: TraduzirDto) {
+    return { texto: await this.aiService.traduzir(dto.texto, dto.exemplo) };
   }
 
   @Get("diagnostico-audio")
