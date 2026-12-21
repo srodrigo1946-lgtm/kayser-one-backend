@@ -129,6 +129,31 @@ export class CampanhaService {
   }
 
   private async enviar(lotes: { to: string; nome: string; leadId: string }[]) {
+    // 21/12: com BREVO_API_KEY a campanha sai pelo Brevo (300/dia grátis) e o Resend fica pros e-mails do K1.
+    const brevo = this.config.get<string>("BREVO_API_KEY");
+    if (brevo) {
+      for (const d of lotes) {
+        const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: { "api-key": brevo, "Content-Type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            sender: { name: "Rodrigo Kayser Imóveis", email: "imoveis@kayserone.com.br" },
+            to: [{ email: d.to }],
+            subject: `${d.nome ? d.nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`,
+            htmlContent: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId), d.leadId),
+            headers: { "List-Unsubscribe": `<${this.sairUrl(d.leadId)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+          }),
+        });
+        // Brevo: cota do dia acabou → 402/429 ("quota"); o disparo para e continua amanhã.
+        if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}${r.status === 402 || r.status === 429 ? " quota" : ""}`);
+        // Marca na hora: se parar no meio do lote, quem já recebeu não recebe de novo amanhã.
+        if (d.leadId !== "teste") {
+          await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id::text = $1`, [d.leadId]);
+          await this.leadsRepo.query(`INSERT INTO campanha_envios (email) VALUES ($1) ON CONFLICT DO NOTHING`, [d.to.trim().toLowerCase()]);
+        }
+      }
+      return;
+    }
     const apiKey = this.config.get<string>("RESEND_API_KEY");
     if (!apiKey) throw new BadRequestException("RESEND_API_KEY não configurada.");
     const res = await fetch("https://api.resend.com/emails/batch", {
@@ -180,7 +205,9 @@ export class CampanhaService {
         }
       } catch (err) {
         const msg = (err as Error).message;
-        this.motivoParada = /quota/i.test(msg) ? "Cota do plano do Resend acabou (grátis = 100 por dia)." : msg.slice(0, 200);
+        this.motivoParada = /quota/i.test(msg)
+          ? this.config.get<string>("BREVO_API_KEY") ? "Cota do dia do Brevo acabou (grátis = 300 por dia)." : "Cota do plano do Resend acabou (grátis = 100 por dia)."
+          : msg.slice(0, 200);
         this.logger.warn(`Campanha Barra Olímpica parou em ${enviados}/${p.length}: ${msg}`);
       } finally {
         this.rodando = false;
@@ -238,8 +265,10 @@ export class CampanhaService {
   @Cron("0 10 * * *", { timeZone: "America/Sao_Paulo" })
   async retomarDiario() {
     if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
-    this.logger.log("Campanha Barra Olímpica: retomada automática das 10h (até 80).");
-    await this.disparar(80);
+    // Brevo (300/dia) → até 290; só Resend (100/dia, dividido com o K1) → até 80.
+    const max = this.config.get<string>("BREVO_API_KEY") ? 290 : 80;
+    this.logger.log(`Campanha Barra Olímpica: retomada automática das 10h (até ${max}).`);
+    await this.disparar(max);
   }
 
   /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */
