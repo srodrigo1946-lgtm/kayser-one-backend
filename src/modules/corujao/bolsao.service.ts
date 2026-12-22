@@ -136,7 +136,7 @@ export class BolsaoService {
     return ids.length;
   }
 
-  /** Lista do Bolsão. Nome e telefone só depois de pegar (Diretor vê tudo). */
+  /** Lista do Bolsão. Antes de pegar, só o empreendimento (Rodrigo 22/12); Diretor vê tudo. */
   async lista(user: User) {
     const ehDiretor = user.role === UserRole.DIRETOR;
     const leads = await this.leadsRepo.find({ where: { bolsao: true }, relations: ["responsavel"], order: { bolsaoEm: "ASC" }, take: 300 });
@@ -151,10 +151,7 @@ export class BolsaoService {
       leads: leads.map((l) => ({
         id: l.id,
         empreendimento: l.empreendimento || "",
-        origem: l.origem || "",
-        campanha: l.campanha || "",
-        desde: l.bolsaoEm,
-        ...(ehDiretor ? { name: l.name, phone: l.phone || l.whatsapp || "", responsavel: l.responsavel?.name || "—" } : {}),
+        ...(ehDiretor ? { origem: l.origem || "", campanha: l.campanha || "", desde: l.bolsaoEm, name: l.name, phone: l.phone || l.whatsapp || "", responsavel: l.responsavel?.name || "—" } : {}),
       })),
     };
   }

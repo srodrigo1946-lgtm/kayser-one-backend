@@ -41,8 +41,7 @@ describe("Bolsão", () => {
     } as any;
     const s = new BolsaoService(leads, {} as any, hist);
     const c = await s.lista({ role: "corretor", active: true } as any);
-    expect(c.leads[0]).not.toHaveProperty("name");
-    expect(c.leads[0]).not.toHaveProperty("responsavel"); // nome do corretor: só Diretor
+    expect(Object.keys(c.leads[0]).sort()).toEqual(["empreendimento", "id"]); // antes de pegar, só o empreendimento
     expect(c).not.toHaveProperty("pegaramHoje");
     const d = await s.lista({ role: "diretor", active: true } as any);
     expect(d.leads[0]).toHaveProperty("name", "Ana");
