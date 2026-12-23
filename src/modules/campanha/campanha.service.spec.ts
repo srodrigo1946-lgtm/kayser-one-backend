@@ -1,4 +1,14 @@
-import { CampanhaService, htmlBarraOlimpica } from "./campanha.service";
+import { CampanhaService, emailValido, htmlBarraOlimpica } from "./campanha.service";
+
+describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () => {
+  it("recusa o preenchimento falso e aceita cliente de verdade", () => {
+    expect(emailValido("sememailc824af4ed9bd@notificalead.com.br")).toBe(false);
+    expect(emailValido(" SemEmail@gmail.com ")).toBe(false);
+    expect(emailValido("sem-email@x.com")).toBe(false);
+    expect(emailValido("semiramis@gmail.com")).toBe(true);
+    expect(emailValido("maria@hotmail.com")).toBe(true);
+  });
+});
 
 describe("formulário do e-mail → fila normal", () => {
   const montar = (existente: any, temDono = false) => {

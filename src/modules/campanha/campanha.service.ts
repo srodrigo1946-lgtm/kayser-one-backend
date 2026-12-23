@@ -19,7 +19,9 @@ const VITRINE = "https://imoveis.kayserone.com.br/";
 const WHATS = "https://wa.me/5521997693841?text=" + encodeURIComponent("Olá! Vi o vídeo do apartamento na Barra Olímpica e quero saber mais.");
 const FROM = "Rodrigo Kayser Imóveis <imoveis@kayserone.com.br>";
 
-const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim());
+/** 23/12: "sememail123@notificalead.com.br" é preenchimento falso — volta (hard bounce) e queima o domínio. */
+const EMAIL_FALSO = /^sem[._-]?e-?mail|@notificalead\.com\.br$/i;
+export const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim()) && !EMAIL_FALSO.test(e.trim());
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const primeiroNome = (n?: string | null) => {
   const p = (n || "").trim().split(/\s+/)[0] || "";
@@ -224,36 +226,34 @@ export class CampanhaService {
     return true;
   }
 
-  // Entregas no Resend (lista os e-mails enviados e conta o último evento). Guardado 10 min.
-  private resendCache: { em: number; dados: Record<string, number> | null } = { em: 0, dados: null };
-  private async statusResend(): Promise<Record<string, number> | null> {
-    if (Date.now() - this.resendCache.em < 10 * 60_000) return this.resendCache.dados;
-    const apiKey = this.config.get<string>("RESEND_API_KEY");
-    if (!apiKey) return null;
-    const conta: Record<string, number> = {};
+  // Entregas no Brevo (23/12): hoje e desde o 1º envio por lá. Guardado 5 min.
+  private brevoCache: { em: number; dados: { hoje: any; total: any } | null } = { em: 0, dados: null };
+  private async statusBrevo() {
+    if (Date.now() - this.brevoCache.em < 5 * 60_000) return this.brevoCache.dados;
+    const chave = this.config.get<string>("BREVO_API_KEY");
+    if (!chave) return null;
+    const dia = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const hoje = dia(Date.now());
+    // ponytail: o Brevo aceita até 90 dias por consulta; depois disso o total vira "últimos 90 dias".
+    const noventa = dia(Date.now() - 89 * 86_400_000);
+    const inicio = noventa > "2026-12-21" ? noventa : "2026-12-21";
+    const busca = async (de: string) => {
+      const r = await fetch(`https://api.brevo.com/v3/smtp/statistics/aggregatedReport?startDate=${de}&endDate=${hoje}`, {
+        headers: { "api-key": chave, accept: "application/json" },
+      });
+      if (!r.ok) throw new Error(`Brevo ${r.status}`);
+      const j: any = await r.json();
+      // O delivered do Brevo inclui quem volta depois (Entregue → Hard bounce): entregue de verdade = enviado − devolvido.
+      const enviados = j.requests ?? 0, devolvidos = (j.hardBounces ?? 0) + (j.softBounces ?? 0);
+      return { enviados, entregues: Math.max(0, enviados - devolvidos), devolvidos, spam: j.spamReports ?? 0 };
+    };
     try {
-      let after = "";
-      for (let i = 0; i < 150; i++) {
-        const r = await fetch(`https://api.resend.com/emails?limit=100${after ? `&after=${after}` : ""}`, {
-          headers: { Authorization: `Bearer ${apiKey}` },
-        });
-        if (!r.ok) throw new Error(`Resend ${r.status}`);
-        const j: any = await r.json();
-        for (const e of j.data ?? []) {
-          if (!String(e.subject || "").includes("Barra Olímpica")) continue;
-          const ev = String(e.last_event || "enviado");
-          conta[ev] = (conta[ev] ?? 0) + 1;
-        }
-        if (!j.has_more || !j.data?.length) break;
-        after = j.data[j.data.length - 1].id;
-        await new Promise((res) => setTimeout(res, 600)); // Resend: 2 req/s
-      }
-      this.resendCache = { em: Date.now(), dados: conta };
+      this.brevoCache = { em: Date.now(), dados: { hoje: await busca(hoje), total: await busca(inicio) } };
     } catch (err) {
-      this.logger.warn(`Painel campanha: Resend indisponível (${(err as Error).message})`);
-      this.resendCache = { em: Date.now(), dados: null };
+      this.logger.warn(`Painel campanha: Brevo indisponível (${(err as Error).message})`);
+      this.brevoCache = { em: Date.now(), dados: null };
     }
-    return this.resendCache.dados;
+    return this.brevoCache.dados;
   }
 
   /**
@@ -329,7 +329,7 @@ export class CampanhaService {
 
   /**
    * Botão "Atualizar" do painel (10/12): procura nas conversas quem mandou a frase do botão do e-mail
-   * e ainda não tem o selo (ex.: falou no número que não é o central) e marca; renova o Resend.
+   * e ainda não tem o selo (ex.: falou no número que não é o central) e marca; renova os números do Brevo.
    */
   async puxar() {
     // UPDATE no driver pg volta [linhas, quantidade].
@@ -342,7 +342,7 @@ export class CampanhaService {
           GROUP BY 1) x
         WHERE l.id::text = x.lid AND l."remarketingEm" IS NULL RETURNING l.id`
     );
-    this.resendCache.em = 0;
+    this.brevoCache.em = 0;
     return { marcados: Number(r?.[1] ?? 0) };
   }
 
@@ -398,6 +398,6 @@ export class CampanhaService {
         WHERE l."emailSairEm" IS NOT NULL ORDER BY l."emailSairEm" DESC LIMIT 500`
     );
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, sairam, resend: await this.statusResend() };
+    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, sairam, brevo: await this.statusBrevo() };
   }
 }
