@@ -265,8 +265,8 @@ export class CampanhaService {
   @Cron("0 10 * * *", { timeZone: "America/Sao_Paulo" })
   async retomarDiario() {
     if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
-    // Brevo (300/dia) → até 290; só Resend (100/dia, dividido com o K1) → até 80.
-    const max = this.config.get<string>("BREVO_API_KEY") ? 290 : 80;
+    // Brevo: 50/dia desde 24/12 pra medir a devolução (estava em 56%); se baixar, volta pra 290 (cota 300). Só Resend (100/dia, dividido com o K1) → até 80.
+    const max = this.config.get<string>("BREVO_API_KEY") ? 50 : 80;
     this.logger.log(`Campanha Barra Olímpica: retomada automática das 10h (até ${max}).`);
     await this.disparar(max);
   }
