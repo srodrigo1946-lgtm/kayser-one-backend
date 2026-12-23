@@ -5,6 +5,8 @@ describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () 
     expect(emailValido("sememailc824af4ed9bd@notificalead.com.br")).toBe(false);
     expect(emailValido(" SemEmail@gmail.com ")).toBe(false);
     expect(emailValido("sem-email@x.com")).toBe(false);
+    expect(emailValido("maria@naotememail.com")).toBe(false);
+    expect(emailValido("abc@ffid.tech")).toBe(false);
     expect(emailValido("semiramis@gmail.com")).toBe(true);
     expect(emailValido("maria@hotmail.com")).toBe(true);
   });

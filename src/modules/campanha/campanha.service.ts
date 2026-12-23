@@ -20,7 +20,7 @@ const WHATS = "https://wa.me/5521997693841?text=" + encodeURIComponent("Olá! Vi
 const FROM = "Rodrigo Kayser Imóveis <imoveis@kayserone.com.br>";
 
 /** 23/12: "sememail123@notificalead.com.br" é preenchimento falso — volta (hard bounce) e queima o domínio. */
-const EMAIL_FALSO = /^sem[._-]?e-?mail|@notificalead\.com\.br$/i;
+const EMAIL_FALSO = /^sem[._-]?e-?mail|@(notificalead\.com\.br|naotememail\.com|ffid\.tech|dsdsds\.com\.br)$/i;
 export const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim()) && !EMAIL_FALSO.test(e.trim());
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const primeiroNome = (n?: string | null) => {
