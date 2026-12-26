@@ -85,6 +85,52 @@ Não quer mais receber? <a href="${sairUrl}" style="color:#777">Cancelar o receb
 </table></td></tr></table></body></html>`;
 }
 
+/** Ano Novo (26/12): 2º e-mail, só pra quem abriu/clicou no de dezembro. Eventos com prefixo "an_". */
+Object.assign(DESTINOS, {
+  an_video: `${SITE}/campanha/ano-novo.mp4`,
+  an_abriu: `${SITE}/campanha/ano-novo-capa.jpg`,
+  an_vitrine: VITRINE,
+  an_form: DESTINOS.form,
+  // "vídeo" + "Barra Olímpica" na frase: é assim que o K1 reconhece quem veio do e-mail (ehRespostaCampanha).
+  an_whats: "https://wa.me/5521997693841?text=" + encodeURIComponent("Olá! Vi o vídeo do apartamento na Barra Olímpica e quero planejar meu 2027."),
+});
+const DIAS_ANO_NOVO = ["2026-12-28", "2026-12-29"];
+type Modelo = "dezembro" | "anoNovo";
+export const assunto = (nome: string, modelo: Modelo = "dezembro") =>
+  modelo === "anoNovo"
+    ? `${nome ? nome + ", q" : "Q"}ue tal começar 2027 na casa nova?`
+    : `${nome ? nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`;
+
+export function htmlAnoNovo(nome: string, sairUrl: string, leadId: string) {
+  const ev = (k: string) => `${API}/campanha/ev?l=${encodeURIComponent(leadId)}&k=an_${k}`;
+  return `<!DOCTYPE html><html lang="pt-BR"><body style="margin:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a">
+<div style="display:none;max-height:0;overflow:hidden">Veja o mesmo apartamento vazio e mobiliado, na Barra Olímpica.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#0a0a0a;padding:20px 28px;color:#facc15;font-size:14px;font-weight:bold">Rodrigo Kayser Imóveis</td></tr>
+<tr><td style="padding:28px 28px 8px">
+<h1 style="margin:0 0 14px;font-size:26px;line-height:1.25">Que tal começar 2027 na casa nova?</h1>
+<p style="margin:0 0 12px;font-size:16px;line-height:1.6">${nome ? `Olá, ${esc(nome)}!` : "Olá!"}</p>
+<p style="margin:0 0 12px;font-size:16px;line-height:1.6">Fim de ano é quando a gente decide o que vai mudar. Se um apartamento está nos seus planos, preparei um vídeo de 20 segundos: o mesmo imóvel na <b>Barra Olímpica</b>, primeiro vazio e depois mobiliado, para você se imaginar morando nele.</p>
+</td></tr>
+<tr><td style="padding:8px 28px"><a href="${ev("video")}"><img src="${ev("abriu")}" width="504" alt="Assistir ao vídeo: apartamento na Barra Olímpica vazio e mobiliado" style="display:block;width:100%;border-radius:12px;border:0"></a></td></tr>
+<tr><td style="padding:18px 28px 0;font-size:16px;line-height:1.6">
+<b>2 quartos, sendo 1 suíte, com varanda e vista para a montanha.</b> Serve para morar ou para investir.<br><br>
+Temos apartamentos <b>prontos para morar</b> e também <b>lançamentos</b>, com condições facilitadas de pagamento direto com a construtora.
+</td></tr>
+<tr><td style="padding:20px 28px 4px">
+<a href="${ev("whats")}" style="display:block;background:#25d366;color:#0a0a0a;text-decoration:none;font-weight:bold;font-size:17px;padding:16px 20px;border-radius:10px;text-align:center;margin:0 0 10px">Quero planejar meu 2027 no WhatsApp</a>
+<a href="${ev("form")}" style="display:block;background:#facc15;color:#0a0a0a;text-decoration:none;font-weight:bold;font-size:16px;padding:14px 20px;border-radius:10px;text-align:center;margin:0 0 14px">Receber opções para o meu perfil</a>
+<p style="margin:0;text-align:center;font-size:14px"><a href="${ev("vitrine")}" style="color:#1a1a1a;text-decoration:underline">Ver todos os imóveis</a></p>
+</td></tr>
+<tr><td style="padding:22px 28px 28px;font-size:16px;line-height:1.6">
+Se preferir, só responda no WhatsApp <a href="${ev("whats")}" style="color:#1a1a1a"><b>(21) 99769-3841</b></a> com o bairro que você procura. Eu cuido do resto.<br><br>
+Um ótimo Ano Novo para você e sua família!<br><br><b>Rodrigo Kayser</b><br>Corretor de imóveis, CRECI 81540
+</td></tr>
+<tr><td style="background:#fafafa;padding:16px 28px;font-size:12px;color:#666;line-height:1.5">Você recebeu este e-mail porque demonstrou interesse em imóveis com a nossa equipe. Não quer mais receber? <a href="${sairUrl}" style="color:#666;text-decoration:underline">Cancelar o recebimento</a>.</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
 @Injectable()
 export class CampanhaService {
   private readonly logger = new Logger(CampanhaService.name);
@@ -116,6 +162,10 @@ export class CampanhaService {
         -- esse lote ("risco") vai por último e o disparar() não o envia sem nova ordem.
         ORDER BY ("createdAt" BETWEEN '2026-12-10 17:25:00+00' AND '2026-12-10 17:35:00+00'), "createdAt" DESC`
     );
+    return this.umPorEmail(leads);
+  }
+
+  private umPorEmail<T extends { email?: string | null }>(leads: T[]): T[] {
     const vistos = new Set<string>();
     return leads.filter((l) => {
       const e = (l.email || "").trim().toLowerCase();
@@ -125,12 +175,25 @@ export class CampanhaService {
     });
   }
 
+  /** Ano Novo: quem abriu ou clicou no e-mail de dezembro e ainda não recebeu este. Clicou vai primeiro. */
+  private async publicoAnoNovo(): Promise<Lead[]> {
+    const leads: Lead[] = await this.leadsRepo.query(
+      `SELECT l.id, l.name, l.email FROM leads l
+         JOIN (SELECT "leadId", bool_or(tipo <> 'abriu') AS clicou FROM campanha_eventos WHERE tipo NOT LIKE 'an\\_%' GROUP BY 1) e ON e."leadId" = l.id::text
+        WHERE l.email IS NOT NULL AND l.status::text NOT IN ('venda_perdida', 'venda_ganha')
+          AND COALESCE(l."naoPerturbe", false) = false AND l."emailSairEm" IS NULL
+          AND lower(trim(l.email)) NOT IN (SELECT email FROM campanha_envios_ano_novo)
+        ORDER BY e.clicou DESC, l."createdAt" DESC`
+    );
+    return this.umPorEmail(leads);
+  }
+
   async previa() {
     const p = await this.publico();
     return { vaoReceber: p.length, rodando: this.rodando };
   }
 
-  private async enviar(lotes: { to: string; nome: string; leadId: string }[]) {
+  private async enviar(lotes: { to: string; nome: string; leadId: string }[], modelo: Modelo = "dezembro") {
     // 21/12: com BREVO_API_KEY a campanha sai pelo Brevo (300/dia grátis) e o Resend fica pros e-mails do K1.
     const brevo = this.config.get<string>("BREVO_API_KEY");
     if (brevo) {
@@ -141,21 +204,24 @@ export class CampanhaService {
           body: JSON.stringify({
             sender: { name: "Rodrigo Kayser Imóveis", email: "imoveis@kayserone.com.br" },
             to: [{ email: d.to }],
-            subject: `${d.nome ? d.nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`,
-            htmlContent: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId), d.leadId),
+            subject: assunto(d.nome, modelo),
+            htmlContent: (modelo === "anoNovo" ? htmlAnoNovo : htmlBarraOlimpica)(d.nome, this.sairUrl(d.leadId), d.leadId),
             headers: { "List-Unsubscribe": `<${this.sairUrl(d.leadId)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
           }),
         });
         // Brevo: cota do dia acabou → 402/429 ("quota"); o disparo para e continua amanhã.
         if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}${r.status === 402 || r.status === 429 ? " quota" : ""}`);
         // Marca na hora: se parar no meio do lote, quem já recebeu não recebe de novo amanhã.
-        if (d.leadId !== "teste") {
+        if (d.leadId !== "teste" && modelo === "anoNovo") {
+          await this.leadsRepo.query(`INSERT INTO campanha_envios_ano_novo (email) VALUES ($1) ON CONFLICT DO NOTHING`, [d.to.trim().toLowerCase()]);
+        } else if (d.leadId !== "teste") {
           await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id::text = $1`, [d.leadId]);
           await this.leadsRepo.query(`INSERT INTO campanha_envios (email) VALUES ($1) ON CONFLICT DO NOTHING`, [d.to.trim().toLowerCase()]);
         }
       }
       return;
     }
+    if (modelo === "anoNovo") throw new BadRequestException("O e-mail de Ano Novo sai só pelo Brevo (BREVO_API_KEY).");
     const apiKey = this.config.get<string>("RESEND_API_KEY");
     if (!apiKey) throw new BadRequestException("RESEND_API_KEY não configurada.");
     const res = await fetch("https://api.resend.com/emails/batch", {
@@ -165,7 +231,7 @@ export class CampanhaService {
         lotes.map((d) => ({
           from: FROM,
           to: [d.to],
-          subject: `${d.nome ? d.nome + ", c" : "C"}onheça por dentro: apartamento na Barra Olímpica 🎬`,
+          subject: assunto(d.nome),
           html: htmlBarraOlimpica(d.nome, this.sairUrl(d.leadId), d.leadId),
           headers: { "List-Unsubscribe": `<${this.sairUrl(d.leadId)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         }))
@@ -175,9 +241,9 @@ export class CampanhaService {
   }
 
   /** Teste: manda 1 e-mail só pra quem pediu (o Diretor). */
-  async teste(user: User) {
+  async teste(user: User, modelo: Modelo = "dezembro") {
     if (!user.email) throw new BadRequestException("Seu usuário não tem e-mail.");
-    await this.enviar([{ to: user.email, nome: primeiroNome(user.name), leadId: "teste" }]);
+    await this.enviar([{ to: user.email, nome: primeiroNome(user.name), leadId: "teste" }], modelo);
     return { ok: true, para: user.email };
   }
 
@@ -185,10 +251,11 @@ export class CampanhaService {
    * Disparo em 2º plano: lotes de 50 a cada 30 s (~6.000/h). Para sozinho se o Resend recusar
    * (ex.: cota do plano) — quem não recebeu fica pendente e o próximo disparo continua dele.
    */
-  async disparar(max?: number) {
+  async disparar(max?: number, modelo: Modelo = "dezembro") {
     if (this.rodando) return { ok: false, motivo: "Já está enviando." };
     // Não manda o lote da importação 10/12 14h29 (pode repetir pra quem já recebeu) sem nova ordem.
-    const p = (await this.publico()).filter((l: any) => !l.risco).slice(0, max ?? Infinity);
+    const todos: Lead[] = modelo === "anoNovo" ? await this.publicoAnoNovo() : (await this.publico()).filter((l) => !l.risco);
+    const p = todos.slice(0, max ?? Infinity);
     this.rodando = true;
     this.motivoParada = null;
     void (async () => {
@@ -196,12 +263,15 @@ export class CampanhaService {
       try {
         for (let i = 0; i < p.length; i += 50) {
           const lote = p.slice(i, i + 50);
-          await this.enviar(lote.map((l) => ({ to: l.email.trim(), nome: primeiroNome(l.name), leadId: l.id })));
-          await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id = ANY($1)`, [lote.map((l) => l.id)]);
-          await this.leadsRepo.query(
-            `INSERT INTO campanha_envios (email) SELECT unnest($1::varchar[]) ON CONFLICT DO NOTHING`,
-            [lote.map((l) => l.email.trim().toLowerCase())]
-          );
+          await this.enviar(lote.map((l) => ({ to: l.email.trim(), nome: primeiroNome(l.name), leadId: l.id })), modelo);
+          // Ano Novo já marca um a um no enviar().
+          if (modelo === "dezembro") {
+            await this.leadsRepo.query(`UPDATE leads SET "emailCampanhaEm" = now() WHERE id = ANY($1)`, [lote.map((l) => l.id)]);
+            await this.leadsRepo.query(
+              `INSERT INTO campanha_envios (email) SELECT unnest($1::varchar[]) ON CONFLICT DO NOTHING`,
+              [lote.map((l) => l.email.trim().toLowerCase())]
+            );
+          }
           enviados += lote.length;
           await new Promise((r) => setTimeout(r, 30_000));
         }
@@ -264,6 +334,14 @@ export class CampanhaService {
   // da cota grátis do Resend (100/dia) pros e-mails do sistema (relatórios, Tathy, senha).
   @Cron("0 10 * * *", { timeZone: "America/Sao_Paulo" })
   async retomarDiario() {
+    // 28 e 29/12: Ano Novo no lugar do de dezembro (juntos passariam da cota do Brevo).
+    // ponytail: datas fixas; apagar este bloco depois de 29/12/2026.
+    const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    if (!this.rodando && DIAS_ANO_NOVO.includes(hoje) && (await this.publicoAnoNovo()).length) {
+      this.logger.log("Campanha Ano Novo: disparo das 10h (até 290).");
+      await this.disparar(290, "anoNovo");
+      return;
+    }
     if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
     // Brevo: 50/dia desde 24/12 pra medir a devolução (estava em 56%); se baixar, volta pra 290 (cota 300). Só Resend (100/dia, dividido com o K1) → até 80.
     const max = this.config.get<string>("BREVO_API_KEY") ? 50 : 80;
@@ -274,7 +352,7 @@ export class CampanhaService {
   /** Abertura (imagem da capa) ou clique (vídeo/vitrine/WhatsApp): grava e devolve o destino. */
   async evento(leadId: string, k: string): Promise<string> {
     // Formulário leva o leadId junto: quem preencher é o mesmo lead do e-mail.
-    const destino = k === "form" && leadId && leadId !== "teste" ? `${DESTINOS.form}?l=${encodeURIComponent(leadId)}` : DESTINOS[k] ?? SITE;
+    const destino = (k === "form" || k === "an_form") && leadId && leadId !== "teste" ? `${DESTINOS.form}?l=${encodeURIComponent(leadId)}` : DESTINOS[k] ?? SITE;
     if (leadId && leadId !== "teste" && DESTINOS[k]) {
       await this.leadsRepo
         .query(`INSERT INTO campanha_eventos ("leadId", tipo) VALUES ($1, $2)`, [leadId.slice(0, 64), k])
@@ -366,10 +444,10 @@ export class CampanhaService {
         WHERE l."remarketingEm" IS NOT NULL ORDER BY l."remarketingEm" DESC LIMIT 300`
     );
     const ev = await this.leadsRepo.query(
-      `SELECT tipo, count(DISTINCT "leadId")::int AS n FROM campanha_eventos GROUP BY tipo`
+      `SELECT tipo, count(DISTINCT "leadId")::int AS n FROM campanha_eventos WHERE tipo NOT LIKE 'an\\_%' GROUP BY tipo`
     );
     const [cliq] = await this.leadsRepo.query(
-      `SELECT count(DISTINCT "leadId")::int AS n FROM campanha_eventos WHERE tipo <> 'abriu'`
+      `SELECT count(DISTINCT "leadId")::int AS n FROM campanha_eventos WHERE tipo <> 'abriu' AND tipo NOT LIKE 'an\\_%'`
     );
     const eventos: Record<string, number> = { abriu: 0, video: 0, vitrine: 0, whats: 0, clicaram: cliq?.n ?? 0 };
     for (const e of ev) eventos[e.tipo] = e.n;
@@ -388,6 +466,7 @@ export class CampanhaService {
          FROM campanha_eventos e
          JOIN leads l ON l.id::text = e."leadId"
          LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        WHERE e.tipo NOT LIKE 'an\\_%'
         GROUP BY l.id, u.name
         ORDER BY bool_or(e.tipo <> 'abriu') DESC, max(e.em) DESC LIMIT 2000`
     );
@@ -397,7 +476,15 @@ export class CampanhaService {
          FROM leads l LEFT JOIN users u ON u.id::text = l."responsavelId"::text
         WHERE l."emailSairEm" IS NOT NULL ORDER BY l."emailSairEm" DESC LIMIT 500`
     );
+    const [an] = await this.leadsRepo.query(
+      `SELECT (SELECT count(*) FROM campanha_envios_ano_novo)::int AS enviados,
+              count(DISTINCT "leadId") FILTER (WHERE tipo = 'an_abriu')::int AS abriram,
+              count(DISTINCT "leadId") FILTER (WHERE tipo LIKE 'an\\_%' AND tipo <> 'an_abriu')::int AS clicaram,
+              count(DISTINCT "leadId") FILTER (WHERE tipo = 'an_whats')::int AS whats
+         FROM campanha_eventos`
+    );
+    const anoNovo = { ...an, faltam: (await this.publicoAnoNovo()).length };
     const faltam = (await this.publico()).length;
-    return { ...t, faltam, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, sairam, brevo: await this.statusBrevo() };
+    return { ...t, faltam, anoNovo, responderam: resp?.n ?? 0, rodando: this.rodando, motivoParada: this.motivoParada, eventos, etapas, leads, interessados, sairam, brevo: await this.statusBrevo() };
   }
 }

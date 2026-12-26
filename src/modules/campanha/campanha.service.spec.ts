@@ -1,4 +1,4 @@
-import { CampanhaService, emailValido, htmlBarraOlimpica } from "./campanha.service";
+import { assunto, CampanhaService, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
 
 describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () => {
   it("recusa o preenchimento falso e aceita cliente de verdade", () => {
@@ -9,6 +9,40 @@ describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () 
     expect(emailValido("abc@ffid.tech")).toBe(false);
     expect(emailValido("semiramis@gmail.com")).toBe(true);
     expect(emailValido("maria@hotmail.com")).toBe(true);
+  });
+});
+
+describe("e-mail de Ano Novo (28 e 29/12)", () => {
+  afterEach(() => jest.useRealTimers());
+  const montar = () => {
+    const query = jest.fn(async (sql: string) =>
+      /JOIN \(SELECT "leadId"/.test(sql)
+        ? [{ id: "a", name: "Ana", email: "ana@gmail.com" }, { id: "b", name: "Ana", email: "ANA@gmail.com" }, { id: "c", name: "X", email: "semema@notificalead.com.br" }]
+        : [{ id: "z", name: "Zé", email: "ze@gmail.com" }]
+    );
+    const s = new CampanhaService({ query } as any, { get: () => "x" } as any, {} as any, {} as any);
+    const enviar = jest.spyOn(s as any, "enviar").mockResolvedValue(undefined);
+    return { s, enviar };
+  };
+  it("dia 28: só Ano Novo, 1 por e-mail e sem e-mail falso; dia 30 volta o de dezembro", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-28T13:00:00Z") });
+    const m = montar();
+    await m.s.retomarDiario();
+    expect(m.enviar.mock.calls).toEqual([[[{ to: "ana@gmail.com", nome: "Ana", leadId: "a" }], "anoNovo"]]);
+    jest.setSystemTime(new Date("2026-12-30T13:00:00Z"));
+    const n = montar();
+    await n.s.retomarDiario();
+    expect(n.enviar.mock.calls[0]).toEqual([[{ to: "ze@gmail.com", nome: "Zé", leadId: "z" }], "dezembro"]);
+  });
+  it("todos os links do e-mail têm destino, com descadastro e sem Duet", () => {
+    const html = htmlAnoNovo("Maria", "https://x/sair", "l1");
+    const ks = [...html.matchAll(/&k=(\w+)/g)].map((x) => x[1]);
+    expect(new Set(ks)).toEqual(new Set(["an_video", "an_abriu", "an_whats", "an_form", "an_vitrine"]));
+    ks.forEach((k) => expect(DESTINOS[k]).toMatch(/^https:/));
+    expect(ehRespostaCampanha(decodeURIComponent(DESTINOS.an_whats))).toBe(true);
+    expect(html).toContain('href="https://x/sair"');
+    expect(html).not.toMatch(/duet|<a style/i);
+    expect(assunto("Maria", "anoNovo")).toBe("Maria, que tal começar 2027 na casa nova?");
   });
 });
 

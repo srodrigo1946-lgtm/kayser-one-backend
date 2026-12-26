@@ -50,6 +50,13 @@ export class CampanhaController {
     return this.campanha.teste(req.user);
   }
 
+  @Post("ano-novo/teste")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  testeAnoNovo(@Request() req: any) {
+    return this.campanha.teste(req.user, "anoNovo");
+  }
+
   @Post("barra-olimpica/disparar")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.DIRETOR)
