@@ -142,6 +142,22 @@ export class KanbanService {
     }));
   }
 
+  /** Sino de venda: quem entrou em "Venda Ganha" nos últimos 10 minutos (cada um só vê o próprio time). */
+  async vendasRecentes(user: User): Promise<{ id: string; corretor: string | null }[]> {
+    const scopeIds = await this.users.getScopeIds(user);
+    return this.leadsRepo.manager.query(
+      `SELECT h.id, u.name AS corretor
+         FROM lead_history h
+         JOIN leads l ON l.id = h."leadId"
+         LEFT JOIN users u ON u.id = l."responsavelId"
+        WHERE h."toStatus" = 'venda_ganha' AND l.status::text = 'venda_ganha'
+          AND h."createdAt" > now() - interval '10 minutes'
+          ${scopeIds === null ? "" : 'AND l."responsavelId" = ANY($1)'}
+        ORDER BY h."createdAt" DESC LIMIT 5`,
+      scopeIds === null ? [] : [scopeIds]
+    );
+  }
+
   async moveCard(leadId: string, toStatus: string, toOrder: number, user?: User, dataAgendamento?: string, motivo?: string) {
     if (user && !ehGestor(user)) {
       const destino = await this.columnsRepo.findOne({ where: { key: toStatus } });

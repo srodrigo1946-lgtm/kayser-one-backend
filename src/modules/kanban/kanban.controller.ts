@@ -37,6 +37,12 @@ export class KanbanController {
     return this.kanbanService.listColumns();
   }
 
+  @Get("vendas-recentes")
+  @ApiOperation({ summary: "Vendas dos últimos 10 minutos no escopo do usuário (sino de venda)" })
+  vendasRecentes(@Request() req: any) {
+    return this.kanbanService.vendasRecentes(req.user);
+  }
+
   @Put("move/:leadId")
   @ApiOperation({ summary: "Mover card para outra coluna" })
   moveCard(
