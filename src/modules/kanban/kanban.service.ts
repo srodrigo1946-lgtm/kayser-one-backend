@@ -158,6 +158,19 @@ export class KanbanService {
     );
   }
 
+  /** Sino do Escritório K1: vendas das últimas 24 h, só o nome do corretor e a hora (nada do cliente). */
+  async vendasEscritorio(): Promise<{ id: string; quem: string | null; quando: Date }[]> {
+    return this.leadsRepo.manager.query(
+      `SELECT h.id, u.name AS quem, h."createdAt" AS quando
+         FROM lead_history h
+         JOIN leads l ON l.id = h."leadId"
+         LEFT JOIN users u ON u.id = l."responsavelId"
+        WHERE h."toStatus" = 'venda_ganha' AND l.status::text = 'venda_ganha'
+          AND h."createdAt" > now() - interval '24 hours'
+        ORDER BY h."createdAt" DESC LIMIT 20`
+    );
+  }
+
   async moveCard(leadId: string, toStatus: string, toOrder: number, user?: User, dataAgendamento?: string, motivo?: string) {
     if (user && !ehGestor(user)) {
       const destino = await this.columnsRepo.findOne({ where: { key: toStatus } });
