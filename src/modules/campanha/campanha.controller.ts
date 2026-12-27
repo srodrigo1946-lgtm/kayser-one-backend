@@ -1,12 +1,13 @@
-import { Body, Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
 import { SkipThrottle, Throttle } from "@nestjs/throttler";
-import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/user.entity";
 import { CampanhaService } from "./campanha.service";
+import { SmsService } from "./sms.service";
 
 class FormularioDto {
   @IsOptional() @IsString() @MaxLength(64) leadId?: string;
@@ -17,13 +18,19 @@ class FormularioDto {
   @IsOptional() @IsIn(["sms"]) canal?: "sms";
 }
 
+class LigarSmsDto {
+  @IsBoolean() ligado: boolean;
+}
+class TesteSmsDto {
+  @IsString() @MaxLength(30) telefone: string;
+}
 class AberturaSmsDto {
   @IsUUID() aparelho: string;
 }
 
 @Controller("campanha")
 export class CampanhaController {
-  constructor(private readonly campanha: CampanhaService) {}
+  constructor(private readonly campanha: CampanhaService, private readonly sms: SmsService) {}
 
   @Get("barra-olimpica/previa")
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -50,8 +57,32 @@ export class CampanhaController {
   @Get("sms/painel")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.DIRETOR)
-  painelSms() {
-    return this.campanha.painelSms();
+  async painelSms() {
+    return { ...(await this.campanha.painelSms()), envio: await this.sms.situacao() };
+  }
+
+  /** Liga/para o envio automático pela linha do Diretor. */
+  @Post("sms/ligar")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  ligarSms(@Body() dto: LigarSmsDto) {
+    return this.sms.ligar(dto.ligado);
+  }
+
+  @Post("sms/teste")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
+  testeSms(@Body() dto: TesteSmsDto) {
+    return this.sms.teste(dto.telefone);
+  }
+
+  /** Público com token: o app do celular avisa os SMS recebidos (só o SAIR é usado). */
+  @Post("sms/recebido")
+  @HttpCode(200)
+  @SkipThrottle()
+  smsRecebido(@Query("t") t: string, @Body() corpo: any) {
+    return this.sms.recebido(t, corpo);
   }
 
   @Get("barra-olimpica/painel")

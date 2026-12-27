@@ -85,6 +85,8 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_eventos ("leadId" varchar NOT NULL, tipo varchar NOT NULL, em timestamptz NOT NULL DEFAULT now())`);
         // SMS Ano Novo (27/12): tipo 'abriu' (chave = aparelho) ou 'dono'/'fila' (chave = lead que preencheu).
         await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_sms (chave varchar PRIMARY KEY, tipo varchar NOT NULL, em timestamptz NOT NULL DEFAULT now())`);
+        // Envio automático pela linha do Rodrigo: 1 linha por celular = nunca manda 2x.
+        await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_sms_envios (phone varchar PRIMARY KEY, "msgId" varchar NOT NULL, estado varchar NOT NULL DEFAULT 'Pending', em timestamptz NOT NULL DEFAULT now())`);
       }],
       // Conversa (09/12): quem da equipe enviou cada mensagem.
       ["mensagemEnviadoPor", async () => {

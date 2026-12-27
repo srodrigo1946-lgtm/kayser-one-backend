@@ -12,7 +12,7 @@ import { ConversationsService } from "../conversations/conversations.service";
 import { LeadQueueService } from "../lead-queue/lead-queue.service";
 
 const SITE = "https://www.kayserone.com.br";
-const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
+export const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
 const VIDEO = `${SITE}/campanha/barra-olimpica.mp4`;
 const CAPA = `${SITE}/campanha/barra-olimpica-capa.jpg`;
 const VITRINE = "https://imoveis.kayserone.com.br/";
