@@ -44,7 +44,7 @@ export class CampanhaController {
   @Post("sms/abriu")
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   abriuSms(@Body() dto: AberturaSmsDto) {
-    return this.campanha.registrarSms(dto.aparelho, "abriu");
+    return this.campanha.abriuSms(dto.aparelho);
   }
 
   @Get("sms/painel")

@@ -190,15 +190,15 @@ export class CampanhaService {
     return this.umPorEmail(leads);
   }
 
-  /** Conta 1 vez por chave; falha aqui nunca derruba a página nem o formulário. */
-  async registrarSms(chave: string, tipo: "abriu" | "dono" | "fila") {
+  /** Conta 1 vez por aparelho; falha aqui nunca derruba a página. */
+  async abriuSms(aparelho: string) {
     await this.leadsRepo
-      .query(`INSERT INTO campanha_sms (chave, tipo) VALUES ($1, $2) ON CONFLICT (chave) DO NOTHING`, [chave, tipo])
-      .catch((e) => this.logger.warn(`SMS: não registrou ${tipo}: ${e?.message}`));
+      .query(`INSERT INTO campanha_sms (chave, tipo) VALUES ($1, 'abriu') ON CONFLICT (chave) DO NOTHING`, [aparelho])
+      .catch((e) => this.logger.warn(`SMS: não registrou abertura: ${e?.message}`));
     return { ok: true };
   }
 
-  /** Painel do SMS (aba Campanha e-mail): quem abriu, quem preencheu e pra onde foi. */
+  /** Painel do SMS (aba Campanha e-mail): quem abriu, quem respondeu (formulário ou WhatsApp) e pra onde foi. */
   async painelSms() {
     const [a] = await this.leadsRepo.query(`SELECT count(*)::int AS n FROM campanha_sms WHERE tipo = 'abriu'`);
     const leads = await this.leadsRepo.query(
@@ -437,14 +437,14 @@ export class CampanhaService {
     }
     const conv = await this.conversations.findOrCreateByPhone(lead.whatsapp || phone);
     if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
+    if (sms) {
+      await this.leadQueue.campanhaSms(conv.id, conv.leadId || lead.id);
+      return { ok: true };
+    }
     // Já tem dono (Rodrigo 13/12) → volta pro dono de origem; sem dono → fila normal.
-    const comDono = await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id, !sms);
-    if (sms) await this.registrarSms(conv.leadId || lead.id, comDono ? "dono" : "fila");
-    if (comDono) return { ok: true };
-    // SMS sem dono (Rodrigo 27/12) → fila de origem: SWAT na SWAT, SDR na SDR, o resto na normal.
-    const origem = sms ? { swat: !!lead.swat, sdr: !lead.swat && !!lead.sdr } : {};
-    await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id, ...origem });
-    this.logger.log(`Campanha: formulário do ${sms ? "SMS" : "e-mail"} → lead ${lead.id} na fila${lead.swat && sms ? " SWAT" : lead.sdr && sms ? " SDR" : " normal"}.`);
+    if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id)) return { ok: true };
+    await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id });
+    this.logger.log(`Campanha: formulário do e-mail → lead ${lead.id} na fila normal.`);
     return { ok: true };
   }
 

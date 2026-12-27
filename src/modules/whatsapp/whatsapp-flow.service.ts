@@ -37,6 +37,11 @@ export function ehRespostaCampanha(texto: string): boolean {
   return /barra ol[ií]mpica/i.test(texto || "") && /v[ií]deo/i.test(texto || "");
 }
 
+/** Botão de WhatsApp da página do SMS (kayserone.com.br/ape, 27/12). */
+export function ehRespostaSms(texto: string): boolean {
+  return /ano novo,? ap[êe] novo/i.test(texto || "");
+}
+
 export function pedeEscrito(texto: string): boolean {
   const t = (texto || "")
     .normalize("NFD")
@@ -460,6 +465,18 @@ export class WhatsappFlowService {
         await this.leadQueue
           .campanhaIaDepoisFila(conv.id, conv.leadId)
           .catch((err) => this.logger.warn(`Campanha → fila falhou: ${(err as Error).message}`));
+      }
+
+      // Veio do SMS de Ano Novo: dono fica com o cliente; sem dono volta pra fila de origem.
+      if (ehCentral && !isGroup && conv.leadId && ehRespostaSms(textoCliente)) {
+        const a = await this.leadQueue.campanhaSms(conv.id, conv.leadId).catch((err) => {
+          this.logger.warn(`SMS → fila falhou: ${(err as Error).message}`);
+          return null;
+        });
+        if (a && a.status !== "aguardando") {
+          await this.avisarEspecialista(conv, instanceName, remoteJidFull, a.assignedToId);
+          return { persisted: true, autoReply: false, central: true };
+        }
       }
 
       // Cliente citou um empreendimento ("informações do Ilha Stay")? O lead fica

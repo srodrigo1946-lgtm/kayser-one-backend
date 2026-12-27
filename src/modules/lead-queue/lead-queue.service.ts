@@ -716,6 +716,20 @@ export class LeadQueueService {
     return true;
   }
 
+  /**
+   * SMS Ano Novo (Rodrigo 27/12), pelo formulário ou pelo WhatsApp: com dono fica com o dono (null);
+   * sem dono volta pra fila de origem (SWAT, SDR ou normal). Registra pro painel da campanha.
+   */
+  async campanhaSms(conversationId: string, leadId: string): Promise<LeadQueueAssignment | null> {
+    const comDono = await this.devolverAoDono(conversationId, leadId, false);
+    await this.leadsRepo
+      .query(`INSERT INTO campanha_sms (chave, tipo) VALUES ($1, $2) ON CONFLICT (chave) DO NOTHING`, [leadId, comDono ? "dono" : "fila"])
+      .catch((e) => this.logger.warn(`SMS: não registrou no painel: ${e?.message}`));
+    if (comDono) return null;
+    const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
+    return this.enqueueLead({ conversationId, leadId, swat: !!lead?.swat, sdr: !lead?.swat && !!lead?.sdr });
+  }
+
   /** Lead SDR na vez da IA (Rodrigo 01/12): a IA usa o roteiro de agendar no stand. */
   async iaAtendeSdr(conversationId: string): Promise<boolean> {
     return (await this.assignRepo.count({ where: { conversationId, status: "aguardando", sdr: true } as any })) > 0;

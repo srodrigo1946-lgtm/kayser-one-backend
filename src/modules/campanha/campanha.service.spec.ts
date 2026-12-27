@@ -1,3 +1,4 @@
+import { LeadQueueService } from "../lead-queue/lead-queue.service";
 import { assunto, CampanhaService, celularValido, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
 
 describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () => {
@@ -50,14 +51,13 @@ describe("formulário do e-mail → fila normal", () => {
   const montar = (existente: any, temDono = false) => {
     const leadsRepo: any = {
       manager: { query: jest.fn().mockResolvedValue([]) },
-      query: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue(existente),
       update: jest.fn(),
       create: jest.fn((x) => x),
       save: jest.fn(async (x) => ({ id: "novo", ...x })),
     };
     const conversations: any = { findOrCreateByPhone: jest.fn().mockResolvedValue({ id: "cv", leadId: null }), setLead: jest.fn() };
-    const leadQueue: any = { enqueueLead: jest.fn(), devolverAoDono: jest.fn().mockResolvedValue(temDono) };
+    const leadQueue: any = { enqueueLead: jest.fn(), campanhaSms: jest.fn(), devolverAoDono: jest.fn().mockResolvedValue(temDono) };
     const s = new CampanhaService(leadsRepo, { get: () => "" } as any, conversations, leadQueue);
     return { s, leadsRepo, conversations, leadQueue };
   };
@@ -79,31 +79,43 @@ describe("formulário do e-mail → fila normal", () => {
   it("lead que já tem dono (corretor ou gerente): volta pro dono, não entra na fila", async () => {
     const m = montar({ id: "l1", whatsapp: "21999991234", responsavelId: "c1" }, true);
     await m.s.formulario({ ...dados, leadId: "11111111-1111-1111-1111-111111111111" });
-    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1", true);
+    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1");
     expect(m.leadQueue.enqueueLead).not.toHaveBeenCalled();
   });
-  it("SMS de Ano Novo (27/12): cliente com dono fica com o dono, sem selo de e-mail", async () => {
+  it("SMS de Ano Novo (27/12): usa a regra do SMS, sem selo de e-mail e sem trocar o dono", async () => {
     const m = montar({ id: "l1", whatsapp: "21999991234", responsavelId: "c1" }, true);
     await m.s.formulario({ ...dados, canal: "sms" });
-    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1", false);
+    expect(m.leadQueue.campanhaSms).toHaveBeenCalledWith("cv", "l1");
     expect(m.leadQueue.enqueueLead).not.toHaveBeenCalled();
     const gravou = m.leadsRepo.update.mock.calls[0][1];
     expect(gravou).not.toHaveProperty("responsavelId");
     expect(gravou).not.toHaveProperty("remarketingEm");
     expect(gravou.observacoes).toContain("SMS Ano Novo");
-    expect(m.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "dono"]);
   });
-  it("SMS sem dono volta pra fila de origem: SWAT, SDR ou normal", async () => {
+  it("SMS: com dono fica com o dono; sem dono volta pra fila de origem (SWAT, SDR ou normal)", async () => {
+    const rodar = async (lead: any, comDono: boolean) => {
+      const eu: any = { devolverAoDono: jest.fn().mockResolvedValue(comDono), enqueueLead: jest.fn(), leadsRepo: { query: jest.fn().mockResolvedValue([]), findOne: jest.fn().mockResolvedValue(lead) } };
+      await LeadQueueService.prototype.campanhaSms.call(eu, "cv", "l1");
+      return eu;
+    };
+    const dono = await rodar({ swat: true }, true);
+    expect(dono.enqueueLead).not.toHaveBeenCalled();
+    expect(dono.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "dono"]);
     for (const [lead, fila] of [
       [{ swat: true, sdr: false }, { swat: true, sdr: false }],
       [{ swat: false, sdr: true }, { swat: false, sdr: true }],
       [{}, { swat: false, sdr: false }],
     ]) {
-      const m = montar({ id: "l1", whatsapp: "21999991234", ...lead });
-      await m.s.formulario({ ...dados, canal: "sms" });
-      expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1", ...fila });
-      expect(m.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "fila"]);
+      const eu = await rodar(lead, false);
+      expect(eu.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1", ...fila });
+      expect(eu.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "fila"]);
     }
+  });
+  it("reconhece quem chamou pelo WhatsApp da página do SMS (e não confunde com o e-mail)", () => {
+    const msg = "Olá! Ano novo, apê novo: quero ver as opções na Barra Olímpica.";
+    expect(ehRespostaSms(msg)).toBe(true);
+    expect(ehRespostaCampanha(msg)).toBe(false);
+    expect(ehRespostaSms("feliz ano novo!")).toBe(false);
   });
   it("SMS: só celular brasileiro com DDD, 1 por número", async () => {
     expect(celularValido("(21) 99999-1234")).toBe(true);
@@ -119,7 +131,7 @@ describe("formulário do e-mail → fila normal", () => {
     await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();
   });
 });
-import { ehRespostaCampanha } from "../whatsapp/whatsapp-flow.service";
+import { ehRespostaCampanha, ehRespostaSms } from "../whatsapp/whatsapp-flow.service";
 
 describe("ehRespostaCampanha (botão WhatsApp do e-mail → IA e depois fila normal)", () => {
   it("reconhece a mensagem pronta do botão", () => {
