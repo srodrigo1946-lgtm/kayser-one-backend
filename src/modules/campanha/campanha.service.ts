@@ -418,8 +418,10 @@ export class CampanhaService {
     if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
     // Já tem dono (Rodrigo 13/12) → volta pro dono de origem; sem dono → fila normal.
     if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id, !sms)) return { ok: true };
-    await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id });
-    this.logger.log(`Campanha: formulário do ${sms ? "SMS" : "e-mail"} → lead ${lead.id} na fila normal.`);
+    // SMS sem dono (Rodrigo 27/12) → fila de origem: SWAT na SWAT, SDR na SDR, o resto na normal.
+    const origem = sms ? { swat: !!lead.swat, sdr: !lead.swat && !!lead.sdr } : {};
+    await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id, ...origem });
+    this.logger.log(`Campanha: formulário do ${sms ? "SMS" : "e-mail"} → lead ${lead.id} na fila${lead.swat && sms ? " SWAT" : lead.sdr && sms ? " SDR" : " normal"}.`);
     return { ok: true };
   }
 

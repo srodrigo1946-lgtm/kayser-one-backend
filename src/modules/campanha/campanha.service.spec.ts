@@ -91,6 +91,17 @@ describe("formulário do e-mail → fila normal", () => {
     expect(gravou).not.toHaveProperty("remarketingEm");
     expect(gravou.observacoes).toContain("SMS Ano Novo");
   });
+  it("SMS sem dono volta pra fila de origem: SWAT, SDR ou normal", async () => {
+    for (const [lead, fila] of [
+      [{ swat: true, sdr: false }, { swat: true, sdr: false }],
+      [{ swat: false, sdr: true }, { swat: false, sdr: true }],
+      [{}, { swat: false, sdr: false }],
+    ]) {
+      const m = montar({ id: "l1", whatsapp: "21999991234", ...lead });
+      await m.s.formulario({ ...dados, canal: "sms" });
+      expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1", ...fila });
+    }
+  });
   it("SMS: só celular brasileiro com DDD, 1 por número", async () => {
     expect(celularValido("(21) 99999-1234")).toBe(true);
     expect(celularValido("5521999991234")).toBe(true);
