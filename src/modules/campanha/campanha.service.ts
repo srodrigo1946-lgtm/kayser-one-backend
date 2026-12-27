@@ -22,6 +22,8 @@ const FROM = "Rodrigo Kayser Imóveis <imoveis@kayserone.com.br>";
 /** 23/12: "sememail123@notificalead.com.br" é preenchimento falso — volta (hard bounce) e queima o domínio. */
 const EMAIL_FALSO = /^sem[._-]?e-?mail|@(notificalead\.com\.br|naotememail\.com|ffid\.tech|dsdsds\.com\.br)$/i;
 export const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim()) && !EMAIL_FALSO.test(e.trim());
+/** Celular brasileiro com DDD (SMS não chega em fixo). */
+export const celularValido = (t?: string | null) => /^55[1-9][1-9]9\d{8}$/.test(telefoneWhatsapp(t || ""));
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const primeiroNome = (n?: string | null) => {
   const p = (n || "").trim().split(/\s+/)[0] || "";
@@ -186,6 +188,20 @@ export class CampanhaService {
         ORDER BY e.clicou DESC, l."createdAt" DESC`
     );
     return this.umPorEmail(leads);
+  }
+
+  /** SMS Ano Novo: 1 por celular, fora venda fechada/sem interesse e quem pediu pra não receber. */
+  async previaSms() {
+    const leads: { fone: string; quente: boolean; recente: boolean; abriu: boolean }[] = await this.leadsRepo.query(
+      `SELECT COALESCE(NULLIF(whatsapp, ''), phone) AS fone,
+              status::text IN ('documentacao', 'agendamento', 'visita_agendada', 'visita_realizada', 'simulacao', 'subida_pasta', 'aprovacao', 'reprovacao') AS quente,
+              "createdAt" > now() - interval '30 days' AS recente,
+              id::text IN (SELECT "leadId" FROM campanha_eventos) AS abriu
+         FROM leads
+        WHERE status::text NOT IN ('venda_perdida', 'venda_ganha') AND COALESCE("naoPerturbe", false) = false`
+    );
+    const conta = (f: (l: (typeof leads)[number]) => boolean) => new Set(leads.filter((l) => celularValido(l.fone) && f(l)).map((l) => telefoneWhatsapp(l.fone))).size;
+    return { total: conta(() => true), quentes: conta((l) => l.quente), ultimos30dias: conta((l) => l.recente), abriramEmail: conta((l) => l.abriu) };
   }
 
   async previa() {
@@ -365,7 +381,8 @@ export class CampanhaService {
    * Formulário do e-mail (10/12): nome, telefone, bairro de interesse e renda bruta → lead no K1
    * (o mesmo do e-mail, ou acha pelo telefone, ou cria) → FILA NORMAL. Público (sem login).
    */
-  async formulario(d: { leadId?: string; nome: string; telefone: string; bairro: string; renda: string }) {
+  async formulario(d: { leadId?: string; nome: string; telefone: string; bairro: string; renda: string; canal?: "sms" }) {
+    const sms = d.canal === "sms";
     const nome = (d.nome || "").trim().slice(0, 120);
     const phone = telefoneWhatsapp((d.telefone || "").replace(/\D/g, ""));
     if (nome.length < 2 || phone.replace(/\D/g, "").length < 10) throw new BadRequestException("Preencha nome e telefone com DDD.");
@@ -375,7 +392,7 @@ export class CampanhaService {
     // "5.000,50" / "R$ 8 mil" → número (o texto original vai nas observações).
     const n = parseFloat(rendaTxt.replace(/[^\d,]/g, "").replace(",", "."));
     const renda = Number.isFinite(n) ? (/mil/i.test(rendaTxt) && n < 1000 ? n * 1000 : n) : null;
-    const nota = `📧 Formulário do e-mail Barra Olímpica (${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}) — Bairro: ${bairro || "—"} · Renda bruta: ${rendaTxt || "—"}`;
+    const nota = `${sms ? "📱 Formulário do SMS Ano Novo" : "📧 Formulário do e-mail Barra Olímpica"} (${new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}) — Bairro: ${bairro || "—"} · Renda bruta: ${rendaTxt || "—"}`;
 
     const porId = d.leadId && /^[0-9a-f-]{36}$/i.test(d.leadId) ? await this.leadsRepo.findOne({ where: { id: d.leadId } }) : null;
     let lead = porId ?? (await this.leadsRepo.findOne({ where: [{ phone: In(variacoesTelefone(phone)) }, { whatsapp: In(variacoesTelefone(phone)) }] }));
@@ -385,23 +402,24 @@ export class CampanhaService {
         ...(bairro ? { bairro } : {}),
         ...(renda ? { renda } : {}),
         observacoes: [lead.observacoes, nota].filter(Boolean).join("\n"),
-        remarketingEm: lead.remarketingEm ?? new Date(),
+        // Selo e painel são da campanha de e-mail: quem vem do SMS fica só com a nota.
+        ...(sms ? {} : { remarketingEm: lead.remarketingEm ?? new Date() }),
       } as any);
     } else {
       lead = await this.leadsRepo.save(
         this.leadsRepo.create({
-          name: nome, phone, whatsapp: phone, origem: "email_campanha", source: "email_campanha",
-          campanha: "E-mail Barra Olímpica", bairro: bairro || undefined, renda: renda ?? undefined,
-          observacoes: nota, remarketingEm: new Date(),
+          name: nome, phone, whatsapp: phone, origem: sms ? "sms_campanha" : "email_campanha", source: sms ? "sms_campanha" : "email_campanha",
+          campanha: sms ? "SMS Ano Novo" : "E-mail Barra Olímpica", bairro: bairro || undefined, renda: renda ?? undefined,
+          observacoes: nota, ...(sms ? {} : { remarketingEm: new Date() }),
         } as Partial<Lead>) as Lead
       );
     }
     const conv = await this.conversations.findOrCreateByPhone(lead.whatsapp || phone);
     if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
     // Já tem dono (Rodrigo 13/12) → volta pro dono de origem; sem dono → fila normal.
-    if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id)) return { ok: true };
+    if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id, !sms)) return { ok: true };
     await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id });
-    this.logger.log(`Campanha: formulário do e-mail → lead ${lead.id} na fila normal.`);
+    this.logger.log(`Campanha: formulário do ${sms ? "SMS" : "e-mail"} → lead ${lead.id} na fila normal.`);
     return { ok: true };
   }
 

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
 import { SkipThrottle, Throttle } from "@nestjs/throttler";
-import { IsOptional, IsString, MaxLength } from "class-validator";
+import { IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -14,6 +14,7 @@ class FormularioDto {
   @IsString() @MaxLength(30) telefone: string;
   @IsOptional() @IsString() @MaxLength(120) bairro: string;
   @IsOptional() @IsString() @MaxLength(60) renda: string;
+  @IsOptional() @IsIn(["sms"]) canal?: "sms";
 }
 
 @Controller("campanha")
@@ -25,6 +26,14 @@ export class CampanhaController {
   @Roles(UserRole.DIRETOR)
   previa() {
     return this.campanha.previa();
+  }
+
+  /** SMS Ano Novo (27/12): quantos clientes têm celular válido, por grupo. Só conta, não envia. */
+  @Get("sms/previa")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  previaSms() {
+    return this.campanha.previaSms();
   }
 
   @Get("barra-olimpica/painel")

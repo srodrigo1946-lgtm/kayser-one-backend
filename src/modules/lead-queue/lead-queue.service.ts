@@ -706,11 +706,11 @@ export class LeadQueueService {
    * volta pela campanha (WhatsApp do e-mail, formulário) fica com ELE — a conversa vai pro dono,
    * ganha o selo de remarketing e não entra na fila. Devolve true se tinha dono.
    */
-  async devolverAoDono(conversationId: string | null, leadId: string): Promise<boolean> {
+  async devolverAoDono(conversationId: string | null, leadId: string, selo = true): Promise<boolean> {
     const lead = await this.leadsRepo.findOne({ where: { id: leadId } });
     const dono = lead?.responsavelId ? await this.usersRepo.findOne({ where: { id: lead.responsavelId } }) : null;
     if (!lead || !dono || !dono.active || dono.role === UserRole.DIRETOR) return false;
-    await this.leadsRepo.update(leadId, { remarketingEm: lead.remarketingEm ?? new Date() } as any);
+    if (selo) await this.leadsRepo.update(leadId, { remarketingEm: lead.remarketingEm ?? new Date() } as any);
     if (conversationId) await this.convRepo.update(conversationId, { assignedToId: dono.id } as any);
     this.logger.log(`Campanha: lead ${leadId} voltou → fica com o dono de origem ${dono.id}.`);
     return true;

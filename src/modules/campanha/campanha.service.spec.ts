@@ -1,4 +1,4 @@
-import { assunto, CampanhaService, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
+import { assunto, CampanhaService, celularValido, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
 
 describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () => {
   it("recusa o preenchimento falso e aceita cliente de verdade", () => {
@@ -78,8 +78,28 @@ describe("formulário do e-mail → fila normal", () => {
   it("lead que já tem dono (corretor ou gerente): volta pro dono, não entra na fila", async () => {
     const m = montar({ id: "l1", whatsapp: "21999991234", responsavelId: "c1" }, true);
     await m.s.formulario({ ...dados, leadId: "11111111-1111-1111-1111-111111111111" });
-    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1");
+    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1", true);
     expect(m.leadQueue.enqueueLead).not.toHaveBeenCalled();
+  });
+  it("SMS de Ano Novo (27/12): cliente com dono fica com o dono, sem selo de e-mail", async () => {
+    const m = montar({ id: "l1", whatsapp: "21999991234", responsavelId: "c1" }, true);
+    await m.s.formulario({ ...dados, canal: "sms" });
+    expect(m.leadQueue.devolverAoDono).toHaveBeenCalledWith("cv", "l1", false);
+    expect(m.leadQueue.enqueueLead).not.toHaveBeenCalled();
+    const gravou = m.leadsRepo.update.mock.calls[0][1];
+    expect(gravou).not.toHaveProperty("responsavelId");
+    expect(gravou).not.toHaveProperty("remarketingEm");
+    expect(gravou.observacoes).toContain("SMS Ano Novo");
+  });
+  it("SMS: só celular brasileiro com DDD, 1 por número", async () => {
+    expect(celularValido("(21) 99999-1234")).toBe(true);
+    expect(celularValido("5521999991234")).toBe(true);
+    expect(celularValido("(21) 3333-1234")).toBe(false);
+    expect(celularValido(null)).toBe(false);
+    const linha = (fone: string, x = {}) => ({ fone, quente: false, recente: false, abriu: false, ...x });
+    const query = jest.fn().mockResolvedValue([linha("21999991234", { quente: true }), linha("5521999991234"), linha("2133331234"), linha("21988887777", { recente: true })]);
+    const s = new CampanhaService({ query } as any, {} as any, {} as any, {} as any);
+    expect(await s.previaSms()).toEqual({ total: 2, quentes: 1, ultimos30dias: 1, abriramEmail: 0 });
   });
   it("recusa sem telefone", async () => {
     await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();
