@@ -16,6 +16,17 @@ export const TEXTO_SMS =
 const GATEWAY = "https://api.sms-gate.app/3rdparty/v1";
 export const MAX_DIA = 50;
 
+/** Erros do aplicativo (docs.sms-gate.app/faq/errors) em português, com o que fazer no celular. */
+export function motivoFalha(m: any): string {
+  const erro: string = m?.recipients?.find((r: any) => r?.error)?.error ?? "";
+  if (/SEND_SMS/i.test(erro)) return "o celular não deu permissão de SMS ao SMS Gateway (Configurações > Aplicativos > SMS Gateway > Permissões > SMS)";
+  if (/NO_DEFAULT_SMS_APP/i.test(erro)) return "o celular está sem chip padrão para SMS (Configurações > Conexões > Gerenciador de SIM > Mensagens)";
+  if (/LIMIT_EXCEEDED/i.test(erro)) return "o Android ou a operadora bloqueou por excesso de SMS";
+  if (/No SIM/i.test(erro)) return "o aplicativo não achou o chip (confira a permissão de Telefone)";
+  if (/GENERIC_FAILURE/i.test(erro)) return "a operadora ou o chip recusou (confira sinal e pacote)";
+  return erro || "o aplicativo não informou o motivo";
+}
+
 /**
  * SMS Ano Novo automático (Rodrigo 27/12): sai pela linha dele, por um Android com o app
  * SMS Gateway (docs.sms-gate.app). Nasce DESLIGADO; só o Diretor liga. 1 SMS a cada 13 min.
@@ -72,6 +83,10 @@ export class SmsService {
       throw new BadRequestException(`Não consegui falar com o celular: ${(e as Error).message}.`);
     }
     this.motivo = null;
+    // Se nenhum SMS saiu até hoje, a falha foi do celular: os clientes voltam pra lista.
+    await this.leadsRepo.query(
+      `DELETE FROM campanha_sms_envios WHERE estado = 'Failed' AND NOT EXISTS (SELECT 1 FROM campanha_sms_envios WHERE estado IN ('Sent', 'Delivered', 'Saiu'))`
+    );
     await this.leadsRepo.query(`INSERT INTO campanha_sms (chave, tipo) VALUES ('envio-ligado', 'config') ON CONFLICT (chave) DO NOTHING`);
     return { ligado: true };
   }
@@ -168,12 +183,25 @@ export class SmsService {
   async teste(telefone: string) {
     if (!this.chave) throw new BadRequestException("O celular ainda não está conectado (faltam as chaves no Railway).");
     if (!celularValido(telefone)) throw new BadRequestException("Digite um celular com DDD.");
+    const id = randomUUID();
     try {
-      await this.mandar(telefoneWhatsapp(telefone), randomUUID());
+      await this.mandar(telefoneWhatsapp(telefone), id);
     } catch (e) {
       throw new BadRequestException(`Não consegui enviar: ${(e as Error).message}.`);
     }
-    return { ok: true };
+    // Espera até ~16 s o celular dizer se saiu; o painel mostra o resultado de verdade.
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const m = await this.api(`/messages/${id}`).catch(() => null);
+      if (m?.state === "Failed") return { aviso: `O SMS NÃO saiu: ${motivoFalha(m)}.` };
+      if (m?.state === "Sent" || m?.state === "Delivered") return { aviso: "O SMS saiu do celular. Confira se chegou." };
+    }
+    return { aviso: "O celular ainda não confirmou. Veja se ele está ligado, com internet e com o SMS Gateway aberto." };
+  }
+
+  private async ultimaFalha(): Promise<string | null> {
+    const [u] = await this.leadsRepo.query(`SELECT "msgId" FROM campanha_sms_envios WHERE estado = 'Failed' ORDER BY em DESC LIMIT 1`);
+    return u && this.chave ? this.api(`/messages/${u.msgId}`).then(motivoFalha, () => null) : null;
   }
 
   /** Chega TODO SMS do celular dele: só o SAIR é usado; o resto é descartado sem gravar nem registrar. */
@@ -194,6 +222,6 @@ export class SmsService {
               count(*) FILTER (WHERE (em AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date)::int AS hoje
          FROM campanha_sms_envios`
     );
-    return { ...e, faltam: (await this.publico()).length, conectado: !!this.chave, ligado: await this.ligado(), motivo: this.motivo, maxDia: MAX_DIA, texto: TEXTO_SMS };
+    return { ...e, faltam: (await this.publico()).length, conectado: !!this.chave, ligado: await this.ligado(), motivo: this.motivo, falha: await this.ultimaFalha(), maxDia: MAX_DIA, texto: TEXTO_SMS };
   }
 }

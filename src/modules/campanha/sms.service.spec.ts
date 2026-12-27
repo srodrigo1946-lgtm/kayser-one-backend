@@ -1,5 +1,5 @@
 import { createHmac } from "crypto";
-import { SmsService, TEXTO_SMS } from "./sms.service";
+import { motivoFalha, SmsService, TEXTO_SMS } from "./sms.service";
 
 const TOKEN = createHmac("sha256", "u:p").update("sms-recebido").digest("hex");
 
@@ -83,6 +83,14 @@ describe("SMS Ano Novo automático (27/12)", () => {
     await expect(m.s.ligar(true)).rejects.toThrow("celular");
     expect(m.ligado()).toBe(false);
     await expect(montar({ semChave: true }).s.ligar(true)).rejects.toThrow("conectado");
+  });
+  it("teste diz se o SMS saiu ou por que falhou", async () => {
+    expect(motivoFalha({ recipients: [{ state: "Failed", error: "X does not have android.permission.SEND_SMS." }] })).toContain("permissão de SMS");
+    expect(motivoFalha({ recipients: [{ error: null }] })).toContain("não informou");
+    (global.fetch as jest.Mock).mockResolvedValue(resposta(200, { state: "Failed", recipients: [{ error: "RESULT_NO_DEFAULT_SMS_APP" }] }));
+    expect((await montar().s.teste("21999991234")).aviso).toMatch(/NÃO saiu.*chip padrão/);
+    (global.fetch as jest.Mock).mockResolvedValue(resposta(200, { state: "Sent" }));
+    expect((await montar().s.teste("21999991234")).aviso).toContain("saiu do celular");
   });
   it("SMS recebido: SAIR marca não perturbe; o resto (códigos de banco etc.) é ignorado; sem token não faz nada", async () => {
     const m = montar();
