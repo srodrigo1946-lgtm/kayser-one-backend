@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Query, Request, Res, UseGuards } from "@nestjs/common";
 import { Response } from "express";
 import { SkipThrottle, Throttle } from "@nestjs/throttler";
-import { IsIn, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -15,6 +15,10 @@ class FormularioDto {
   @IsOptional() @IsString() @MaxLength(120) bairro: string;
   @IsOptional() @IsString() @MaxLength(60) renda: string;
   @IsOptional() @IsIn(["sms"]) canal?: "sms";
+}
+
+class AberturaSmsDto {
+  @IsUUID() aparelho: string;
 }
 
 @Controller("campanha")
@@ -34,6 +38,20 @@ export class CampanhaController {
   @Roles(UserRole.DIRETOR)
   previaSms() {
     return this.campanha.previaSms();
+  }
+
+  /** Público: a página do SMS avisa que foi aberta (1 por aparelho). */
+  @Post("sms/abriu")
+  @Throttle({ default: { ttl: 60000, limit: 20 } })
+  abriuSms(@Body() dto: AberturaSmsDto) {
+    return this.campanha.registrarSms(dto.aparelho, "abriu");
+  }
+
+  @Get("sms/painel")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.DIRETOR)
+  painelSms() {
+    return this.campanha.painelSms();
   }
 
   @Get("barra-olimpica/painel")

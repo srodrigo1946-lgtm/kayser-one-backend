@@ -83,6 +83,8 @@ export class SchemaBootstrapService implements OnModuleInit {
         await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_envios_ano_novo (email varchar PRIMARY KEY, "enviadoEm" timestamptz NOT NULL DEFAULT now())`);
         // Aberturas e cliques do e-mail (11/12): o próprio K1 conta (Resend não informa com a chave de envio).
         await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_eventos ("leadId" varchar NOT NULL, tipo varchar NOT NULL, em timestamptz NOT NULL DEFAULT now())`);
+        // SMS Ano Novo (27/12): tipo 'abriu' (chave = aparelho) ou 'dono'/'fila' (chave = lead que preencheu).
+        await this.dataSource.query(`CREATE TABLE IF NOT EXISTS campanha_sms (chave varchar PRIMARY KEY, tipo varchar NOT NULL, em timestamptz NOT NULL DEFAULT now())`);
       }],
       // Conversa (09/12): quem da equipe enviou cada mensagem.
       ["mensagemEnviadoPor", async () => {

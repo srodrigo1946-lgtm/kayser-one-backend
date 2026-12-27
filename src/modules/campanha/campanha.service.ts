@@ -190,6 +190,27 @@ export class CampanhaService {
     return this.umPorEmail(leads);
   }
 
+  /** Conta 1 vez por chave; falha aqui nunca derruba a página nem o formulário. */
+  async registrarSms(chave: string, tipo: "abriu" | "dono" | "fila") {
+    await this.leadsRepo
+      .query(`INSERT INTO campanha_sms (chave, tipo) VALUES ($1, $2) ON CONFLICT (chave) DO NOTHING`, [chave, tipo])
+      .catch((e) => this.logger.warn(`SMS: não registrou ${tipo}: ${e?.message}`));
+    return { ok: true };
+  }
+
+  /** Painel do SMS (aba Campanha e-mail): quem abriu, quem preencheu e pra onde foi. */
+  async painelSms() {
+    const [a] = await this.leadsRepo.query(`SELECT count(*)::int AS n FROM campanha_sms WHERE tipo = 'abriu'`);
+    const leads = await this.leadsRepo.query(
+      `SELECT l.id, l.name AS nome, l.phone AS telefone, l.status::text AS etapa, u.name AS corretor, s.em AS ultimo, s.tipo AS destino,
+              CASE WHEN l.swat THEN 'SWAT' WHEN l.sdr THEN 'SDR' ELSE 'normal' END AS fila
+         FROM campanha_sms s JOIN leads l ON l.id::text = s.chave
+         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
+        WHERE s.tipo IN ('dono', 'fila') ORDER BY s.em DESC LIMIT 2000`
+    );
+    return { abriram: a?.n ?? 0, leads };
+  }
+
   /** SMS Ano Novo: 1 por celular, fora venda fechada/sem interesse e quem pediu pra não receber. */
   async previaSms() {
     const leads: { fone: string; quente: boolean; recente: boolean; abriu: boolean }[] = await this.leadsRepo.query(
@@ -417,7 +438,9 @@ export class CampanhaService {
     const conv = await this.conversations.findOrCreateByPhone(lead.whatsapp || phone);
     if (!conv.leadId) await this.conversations.setLead(conv.id, lead.id, nome);
     // Já tem dono (Rodrigo 13/12) → volta pro dono de origem; sem dono → fila normal.
-    if (await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id, !sms)) return { ok: true };
+    const comDono = await this.leadQueue.devolverAoDono(conv.id, conv.leadId || lead.id, !sms);
+    if (sms) await this.registrarSms(conv.leadId || lead.id, comDono ? "dono" : "fila");
+    if (comDono) return { ok: true };
     // SMS sem dono (Rodrigo 27/12) → fila de origem: SWAT na SWAT, SDR na SDR, o resto na normal.
     const origem = sms ? { swat: !!lead.swat, sdr: !lead.swat && !!lead.sdr } : {};
     await this.leadQueue.enqueueLead({ conversationId: conv.id, leadId: conv.leadId || lead.id, ...origem });

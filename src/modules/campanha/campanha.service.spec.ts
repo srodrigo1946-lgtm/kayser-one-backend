@@ -50,6 +50,7 @@ describe("formulário do e-mail → fila normal", () => {
   const montar = (existente: any, temDono = false) => {
     const leadsRepo: any = {
       manager: { query: jest.fn().mockResolvedValue([]) },
+      query: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue(existente),
       update: jest.fn(),
       create: jest.fn((x) => x),
@@ -90,6 +91,7 @@ describe("formulário do e-mail → fila normal", () => {
     expect(gravou).not.toHaveProperty("responsavelId");
     expect(gravou).not.toHaveProperty("remarketingEm");
     expect(gravou.observacoes).toContain("SMS Ano Novo");
+    expect(m.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "dono"]);
   });
   it("SMS sem dono volta pra fila de origem: SWAT, SDR ou normal", async () => {
     for (const [lead, fila] of [
@@ -100,6 +102,7 @@ describe("formulário do e-mail → fila normal", () => {
       const m = montar({ id: "l1", whatsapp: "21999991234", ...lead });
       await m.s.formulario({ ...dados, canal: "sms" });
       expect(m.leadQueue.enqueueLead).toHaveBeenCalledWith({ conversationId: "cv", leadId: "l1", ...fila });
+      expect(m.leadsRepo.query.mock.calls[0][1]).toEqual(["l1", "fila"]);
     }
   });
   it("SMS: só celular brasileiro com DDD, 1 por número", async () => {
