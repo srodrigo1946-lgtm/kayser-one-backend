@@ -12,7 +12,7 @@ import { ConversationsService } from "../conversations/conversations.service";
 import { LeadQueueService } from "../lead-queue/lead-queue.service";
 
 const SITE = "https://www.kayserone.com.br";
-export const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
+const API = "https://kayser-one-backend-production.up.railway.app/api/v1";
 const VIDEO = `${SITE}/campanha/barra-olimpica.mp4`;
 const CAPA = `${SITE}/campanha/barra-olimpica-capa.jpg`;
 const VITRINE = "https://imoveis.kayserone.com.br/";
@@ -22,8 +22,6 @@ const FROM = "Rodrigo Kayser Imóveis <imoveis@kayserone.com.br>";
 /** 23/12: "sememail123@notificalead.com.br" é preenchimento falso — volta (hard bounce) e queima o domínio. */
 const EMAIL_FALSO = /^sem[._-]?e-?mail|@(notificalead\.com\.br|naotememail\.com|ffid\.tech|dsdsds\.com\.br)$/i;
 export const emailValido = (e?: string | null) => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim()) && !EMAIL_FALSO.test(e.trim());
-/** Celular brasileiro com DDD (SMS não chega em fixo). */
-export const celularValido = (t?: string | null) => /^55[1-9][1-9]9\d{8}$/.test(telefoneWhatsapp(t || ""));
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const primeiroNome = (n?: string | null) => {
   const p = (n || "").trim().split(/\s+/)[0] || "";
@@ -196,33 +194,6 @@ export class CampanhaService {
       .query(`INSERT INTO campanha_sms (chave, tipo) VALUES ($1, 'abriu') ON CONFLICT (chave) DO NOTHING`, [aparelho])
       .catch((e) => this.logger.warn(`SMS: não registrou abertura: ${e?.message}`));
     return { ok: true };
-  }
-
-  /** Painel do SMS (aba Campanha e-mail): quem abriu, quem respondeu (formulário ou WhatsApp) e pra onde foi. */
-  async painelSms() {
-    const [a] = await this.leadsRepo.query(`SELECT count(*)::int AS n FROM campanha_sms WHERE tipo = 'abriu'`);
-    const leads = await this.leadsRepo.query(
-      `SELECT l.id, l.name AS nome, l.phone AS telefone, l.status::text AS etapa, u.name AS corretor, s.em AS ultimo, s.tipo AS destino,
-              CASE WHEN l.swat THEN 'SWAT' WHEN l.sdr THEN 'SDR' ELSE 'normal' END AS fila
-         FROM campanha_sms s JOIN leads l ON l.id::text = s.chave
-         LEFT JOIN users u ON u.id::text = l."responsavelId"::text
-        WHERE s.tipo IN ('dono', 'fila') ORDER BY s.em DESC LIMIT 2000`
-    );
-    return { abriram: a?.n ?? 0, leads };
-  }
-
-  /** SMS Ano Novo: 1 por celular, fora venda fechada/sem interesse e quem pediu pra não receber. */
-  async previaSms() {
-    const leads: { fone: string; quente: boolean; recente: boolean; abriu: boolean }[] = await this.leadsRepo.query(
-      `SELECT COALESCE(NULLIF(whatsapp, ''), phone) AS fone,
-              status::text IN ('documentacao', 'agendamento', 'visita_agendada', 'visita_realizada', 'simulacao', 'subida_pasta', 'aprovacao', 'reprovacao') AS quente,
-              "createdAt" > now() - interval '30 days' AS recente,
-              id::text IN (SELECT "leadId" FROM campanha_eventos) AS abriu
-         FROM leads
-        WHERE status::text NOT IN ('venda_perdida', 'venda_ganha') AND COALESCE("naoPerturbe", false) = false`
-    );
-    const conta = (f: (l: (typeof leads)[number]) => boolean) => new Set(leads.filter((l) => celularValido(l.fone) && f(l)).map((l) => telefoneWhatsapp(l.fone))).size;
-    return { total: conta(() => true), quentes: conta((l) => l.quente), ultimos30dias: conta((l) => l.recente), abriramEmail: conta((l) => l.abriu) };
   }
 
   async previa() {

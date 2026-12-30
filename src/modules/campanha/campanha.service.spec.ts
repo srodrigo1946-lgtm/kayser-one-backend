@@ -1,5 +1,5 @@
 import { LeadQueueService } from "../lead-queue/lead-queue.service";
-import { assunto, CampanhaService, celularValido, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
+import { assunto, CampanhaService, DESTINOS, emailValido, htmlAnoNovo, htmlBarraOlimpica } from "./campanha.service";
 
 describe("emailValido (23/12: 47% devolvidos por e-mail falso no cadastro)", () => {
   it("recusa o preenchimento falso e aceita cliente de verdade", () => {
@@ -116,16 +116,6 @@ describe("formulário do e-mail → fila normal", () => {
     expect(ehRespostaSms(msg)).toBe(true);
     expect(ehRespostaCampanha(msg)).toBe(false);
     expect(ehRespostaSms("feliz ano novo!")).toBe(false);
-  });
-  it("SMS: só celular brasileiro com DDD, 1 por número", async () => {
-    expect(celularValido("(21) 99999-1234")).toBe(true);
-    expect(celularValido("5521999991234")).toBe(true);
-    expect(celularValido("(21) 3333-1234")).toBe(false);
-    expect(celularValido(null)).toBe(false);
-    const linha = (fone: string, x = {}) => ({ fone, quente: false, recente: false, abriu: false, ...x });
-    const query = jest.fn().mockResolvedValue([linha("21999991234", { quente: true }), linha("5521999991234"), linha("2133331234"), linha("21988887777", { recente: true })]);
-    const s = new CampanhaService({ query } as any, {} as any, {} as any, {} as any);
-    expect(await s.previaSms()).toEqual({ total: 2, quentes: 1, ultimos30dias: 1, abriramEmail: 0 });
   });
   it("recusa sem telefone", async () => {
     await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();
