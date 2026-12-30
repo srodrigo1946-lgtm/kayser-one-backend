@@ -117,6 +117,19 @@ describe("formulário do e-mail → fila normal", () => {
     expect(ehRespostaCampanha(msg)).toBe(false);
     expect(ehRespostaSms("feliz ano novo!")).toBe(false);
   });
+  it("Ano Novo: 31/12 manda só os 32 aprovados; dia 30 e 1º seguem com o de dezembro", async () => {
+    jest.useFakeTimers();
+    try {
+      for (const [dia, esperado] of [["2026-12-29", [290, "anoNovo"]], ["2026-12-30", [50]], ["2026-12-31", [32, "anoNovo"]], ["2027-01-01", [50]]] as const) {
+        jest.setSystemTime(new Date(`${dia}T10:00:00-03:00`));
+        const eu: any = { rodando: false, logger: { log: jest.fn() }, config: { get: () => "x" }, publicoAnoNovo: async () => [{}], publico: async () => [{ risco: false }], disparar: jest.fn() };
+        await CampanhaService.prototype.retomarDiario.call(eu);
+        expect(eu.disparar.mock.calls).toEqual([esperado]);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
   it("recusa sem telefone", async () => {
     await expect(montar(null).s.formulario({ ...dados, telefone: "123" })).rejects.toThrow();
   });

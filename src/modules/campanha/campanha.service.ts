@@ -94,7 +94,8 @@ Object.assign(DESTINOS, {
   // "vídeo" + "Barra Olímpica" na frase: é assim que o K1 reconhece quem veio do e-mail (ehRespostaCampanha).
   an_whats: "https://wa.me/5521997693841?text=" + encodeURIComponent("Olá! Vi o vídeo do apartamento na Barra Olímpica e quero planejar meu 2027."),
 });
-const DIAS_ANO_NOVO = ["2026-12-28", "2026-12-29"];
+/** Dia → máximo de e-mails. 31/12: os 32 que faltavam (Rodrigo aprovou em 30/12). */
+const DIAS_ANO_NOVO: Record<string, number> = { "2026-12-28": 290, "2026-12-29": 290, "2026-12-31": 32 };
 type Modelo = "dezembro" | "anoNovo";
 export const assunto = (nome: string, modelo: Modelo = "dezembro") =>
   modelo === "anoNovo"
@@ -342,12 +343,12 @@ export class CampanhaService {
   // da cota grátis do Resend (100/dia) pros e-mails do sistema (relatórios, Tathy, senha).
   @Cron("0 10 * * *", { timeZone: "America/Sao_Paulo" })
   async retomarDiario() {
-    // 28 e 29/12: Ano Novo no lugar do de dezembro (juntos passariam da cota do Brevo).
-    // ponytail: datas fixas; apagar este bloco depois de 29/12/2026.
+    // 28, 29 e 31/12: Ano Novo no lugar do de dezembro (juntos passariam da cota do Brevo).
+    // ponytail: datas fixas; apagar este bloco depois de 31/12/2026.
     const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    if (!this.rodando && DIAS_ANO_NOVO.includes(hoje) && (await this.publicoAnoNovo()).length) {
-      this.logger.log("Campanha Ano Novo: disparo das 10h (até 290).");
-      await this.disparar(290, "anoNovo");
+    if (!this.rodando && DIAS_ANO_NOVO[hoje] && (await this.publicoAnoNovo()).length) {
+      this.logger.log(`Campanha Ano Novo: disparo das 10h (até ${DIAS_ANO_NOVO[hoje]}).`);
+      await this.disparar(DIAS_ANO_NOVO[hoje], "anoNovo");
       return;
     }
     if (this.rodando || !(await this.publico()).some((l: any) => !l.risco)) return;
